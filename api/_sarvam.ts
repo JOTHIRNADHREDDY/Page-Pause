@@ -219,7 +219,7 @@ export async function generateWithSarvam105B(params: {
       model: SARVAM_MODELS.llm,
       reasoning_effort: "low",
       temperature: 0.65,
-      max_tokens: 1200,
+      max_tokens: 2400,
       messages: [
         { role: "system", content: buildSystemPrompt(params.languageCode, params.context) },
         { role: "user", content: params.userText },
