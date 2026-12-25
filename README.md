@@ -126,7 +126,8 @@ Page-Pause/
 
 ## Documentation
 
-- [`architecture.md`](architecture.md) — Architecture diagrams, routing, state model, design system, asset strategy, and future backend/Sarvam contracts.
+- [`architecture.md`](architecture.md) — Current deployed app architecture (React SPA + Vercel Sarvam serverless pipeline).
+- [`docs/architecture.md`](docs/architecture.md) — ReadCompass AI full target system architecture (mind maps, FastAPI/Supabase blueprint, Sarvam integration map, DB schema, API contracts, and 5-day MVP roadmap).
 - [`requirements.md`](requirements.md) — Product intent, user journeys, acceptance criteria, and constraints.
 
 ## License
