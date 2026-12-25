@@ -35,8 +35,17 @@ import { useLocation } from "wouter";
 import BookCover from "@/components/readcompass/BookCover";
 import BookTranslateBar from "@/components/readcompass/BookTranslateBar";
 import SarvamVoicePanel from "@/components/readcompass/SarvamVoicePanel";
-import { SARVAM_LANGUAGES, languageCodeToLabel, parseDocumentNoteWithSarvam, summarizeCatalog } from "@/lib/sarvam";
-import { FileUp } from "lucide-react";
+import {
+  SARVAM_LANGUAGES,
+  TOKEN_FACTORY_MODEL_OPTIONS,
+  discoverBooksLiveClient,
+  generatePortraitClient,
+  generateRecallClient,
+  languageCodeToLabel,
+  parseDocumentNoteWithSarvam,
+  summarizeCatalog,
+} from "@/lib/sarvam";
+import { ExternalLink, FileUp, RefreshCw, Search } from "lucide-react";
 import {
   auditionReactions,
   bookById,
@@ -391,6 +400,7 @@ function CuriosityMap({ tags }: { tags: string[] }) {
 }
 
 function getPortraitTitle(state: DemoState) {
+  if (state.portraitTitle?.trim()) return state.portraitTitle.trim();
   const first = (state.answers[0]?.answer ?? "").toLowerCase();
   if (/tree|plant|nature|climate|ocean|animal|earth|garden|forest/.test(first)) return "The Living Observer";
   if (/people|history|culture|community|society|story/.test(first)) return "The Human Thread-Finder";
@@ -400,7 +410,40 @@ function getPortraitTitle(state: DemoState) {
 function Portrait({ state, update, go }: { state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState(state.portraitNote);
+  const [generating, setGenerating] = useState(false);
   const title = getPortraitTitle(state);
+
+  const generateWithAI = async () => {
+    if (!state.answers.length || generating) return;
+    setGenerating(true);
+    try {
+      const portrait = await generatePortraitClient({ answers: state.answers });
+      update({
+        portraitTitle: portrait.title,
+        portraitNote: portrait.note,
+        interestTags: portrait.interestTags,
+        readingStyle: portrait.readingStyle,
+        firstStep: portrait.firstStep,
+        searchQueries: portrait.searchQueries,
+        portraitGeneratedByAI: true,
+      });
+      setNote(portrait.note);
+      toast.success("Reading portrait shaped with Sarvam 105B.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not refresh portrait right now.");
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  useEffect(() => {
+    if (state.answers.length > 0 && !state.portraitGeneratedByAI) {
+      void generateWithAI();
+    }
+    // Run once when arriving with fresh discovery answers
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const toggleInterest = (tag: string) => {
     const exists = state.interestTags.includes(tag);
     update({ interestTags: exists ? state.interestTags.filter((x) => x !== tag) : [...state.interestTags, tag] });
@@ -408,16 +451,16 @@ function Portrait({ state, update, go }: { state: DemoState; update: (partial: P
   return (
     <main className="portrait-page page-frame">
       <button className="back-link" onClick={() => go("/discover")}><ArrowLeft size={15} /> Back to your conversation</button>
-      <div className="discovery-topline"><SectionLabel number="02">A first reading portrait</SectionLabel><span className="demo-label"><span /> A starting point, not a label</span></div>
+      <div className="discovery-topline"><SectionLabel number="02">A first reading portrait</SectionLabel><span className="demo-label"><span /> {generating ? "Shaping with Sarvam 105B…" : state.portraitGeneratedByAI ? "Crafted by Sarvam 105B" : "A starting point, not a label"}</span></div>
       <div className="portrait-intro"><span className="portrait-overline"><Sparkles size={14} /> Here’s what we’ve discovered together</span><h1>{title}<span className="portrait-period">.</span></h1><p>{state.portraitNote}</p></div>
       <div className="portrait-feature">
         <div className="portrait-map-panel"><div className="map-heading"><span>YOUR LIVING CURIOSITY MAP</span><span>01 — GROWING</span></div><CuriosityMap tags={state.interestTags} /><div className="map-caption"><Leaf size={14} /><span>Your interests can shift and branch as you do.</span></div></div>
         <div className="portrait-notes">
-          <div className="portrait-section-head"><span className="eyebrow">THE THREADS WE HEARD</span><button className="text-link" onClick={() => setEditing(true)}><Pencil size={13} /> Refine this</button></div>
+          <div className="portrait-section-head"><span className="eyebrow">THE THREADS WE HEARD</span><div className="portrait-head-actions">{state.answers.length > 0 && <button className="text-link" disabled={generating} onClick={() => void generateWithAI()}><RefreshCw size={12} /> {generating ? "Refreshing…" : "Refresh with AI"}</button>}<button className="text-link" onClick={() => setEditing(true)}><Pencil size={13} /> Refine</button></div></div>
           <h2>Things that seem to draw you in</h2>
           <div className="interest-list">{state.interestTags.map((tag) => <span className="interest-pill" key={tag}><span />{tag}</span>)}</div>
           <div className="evidence-note"><span className="evidence-mark">“</span><div><span>From your own words</span><p>{state.answers[0]?.answer ? `“${state.answers[0].answer}”` : "You gave yourself permission to leave a question open."}</p></div></div>
-          <div className="portrait-observations"><div><span>HOW YOU MIGHT LIKE TO READ</span><p>Start with a story or a vivid example; leave room to pause and follow a thought.</p></div><div><span>A GENTLE FIRST STEP</span><p>Try a short chapter, essay, or a few pages at a time. No pace to keep up with.</p></div></div>
+          <div className="portrait-observations"><div><span>HOW YOU MIGHT LIKE TO READ</span><p>{state.readingStyle || "Start with a story or a vivid example; leave room to pause and follow a thought."}</p></div><div><span>A GENTLE FIRST STEP</span><p>{state.firstStep || "Try a short chapter, essay, or a few pages at a time. No pace to keep up with."}</p></div></div>
         </div>
       </div>
       <div className="portrait-bottom"><p>This portrait is a living sketch, not a personality test. Keep what feels true; change what doesn’t.</p><button className="button-primary" onClick={() => go("/explore")}>See what might meet you here <ArrowRight size={16} /></button></div>
@@ -432,7 +475,34 @@ function Explore({ state, update, go }: ExploreProps) {
   const [loading, setLoading] = useState(true);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [showComparison, setShowComparison] = useState(false);
+  const [searchQuery, setSearchQuery] = useState(state.searchQueries?.[0] ?? "");
+  const [searchingLive, setSearchingLive] = useState(false);
+  const [liveLabel, setLiveLabel] = useState("");
+  const allBooks = useMemo(() => [...books, ...(state.discoveredBooks ?? [])], [state.discoveredBooks]);
   useEffect(() => { let alive = true; void mockServices.getBookShelf().then((items) => { if (alive) setShelf(items); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; }; }, []);
+  const runLiveSearch = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (searchingLive) return;
+    setSearchingLive(true);
+    try {
+      const res = await discoverBooksLiveClient({
+        query: searchQuery.trim() || undefined,
+        interestTags: state.interestTags,
+        limit: 4,
+      });
+      if (res.books.length) {
+        update({ discoveredBooks: res.books });
+        setLiveLabel(res.query);
+        toast.success(`Found ${res.books.length} books on Open Library for “${res.query}”.`);
+      } else {
+        toast.info("No matching books found. Try another short phrase.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Live search unavailable right now.");
+    } finally {
+      setSearchingLive(false);
+    }
+  };
   const toggleCompare = (id: string) => setCompareIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length >= 3 ? (toast.info("Compare up to three books at a time."), current) : [...current, id]);
   const saved = (id: string) => state.savedBookIds.includes(id);
   const toggleSave = (id: string) => update({ savedBookIds: saved(id) ? state.savedBookIds.filter((x) => x !== id) : [...state.savedBookIds, id] });
@@ -447,14 +517,40 @@ function Explore({ state, update, go }: ExploreProps) {
   return (
     <main className="explore-page page-frame">
       <div className="shop-top"><div><SectionLabel number="03">A small, personal bookshop</SectionLabel><h1>Follow what <em>tugs at you.</em></h1><p>These are possibilities, not prescriptions. Wander a little; keep what speaks to you.</p></div><button className="profile-peek" onClick={() => go("/portrait")}><span><Sparkles size={14} /> YOUR THREADS</span><b>{state.interestTags.slice(0, 2).join(" · ") || "A curiosity, still unfolding"}</b><span className="profile-peek-link">Revisit your portrait <ArrowRight size={13} /></span></button></div>
-      <div className="shelf-note"><span className="shelf-leaf"><Leaf size={17} /></span><p>We brought a few books toward your curiosity.<br /><span>Not a ranking. Just somewhere to begin.</span></p><span className="shelf-count">{shelf.length} <small>thoughtful starts</small></span></div>
+      <form className="live-search-bar" onSubmit={(e) => void runLiveSearch(e)}>
+        <Search size={15} />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search live books by curiosity (or leave blank to use your portrait)…"
+          aria-label="Search books by curiosity"
+        />
+        <button type="submit" className="button-primary live-search-btn" disabled={searchingLive}>
+          {searchingLive ? "Searching…" : "Find books"}
+        </button>
+      </form>
+      <div className="shelf-note"><span className="shelf-leaf"><Leaf size={17} /></span><p>We brought a few books toward your curiosity.<br /><span>Search uses Token Factory (GLM 5.3 Flash) + Open Library.</span></p><span className="shelf-count">{shelf.length + (state.discoveredBooks?.length ?? 0)} <small>possibilities</small></span></div>
+      {state.discoveredBooks && state.discoveredBooks.length > 0 && (
+        <section className="shelf-section">
+          <div className="shelf-heading">
+            <div><span className="shelf-index">LIVE · OPEN LIBRARY</span><h2>{liveLabel ? `Matched to “${liveLabel}”` : "Found for your curiosity"}</h2><p>Real editions fetched from Open Library based on your reading threads.</p></div>
+            <span className="shelf-flourish"><Search size={16} /></span>
+          </div>
+          <div className="book-row">
+            {state.discoveredBooks.map((book) => (
+              <BookCard key={book.id} book={book} saved={saved(book.id)} compared={compareIds.includes(book.id)} onOpen={() => go(`/books/${book.id}`)} onSave={() => toggleSave(book.id)} onCompare={() => toggleCompare(book.id)} />
+            ))}
+          </div>
+        </section>
+      )}
       {loading ? <div className="loading-shelf"><span className="button-wait" /> Gathering a few possibilities…</div> : <>
-        {compareIds.length > 0 && <div className="compare-tray"><div><span className="eyebrow">A CLOSER LOOK</span><p>{compareIds.length} of up to 3 selected to compare</p></div><div className="compare-titles">{compareIds.map((id) => <span key={id}>{bookById(id).title}<button aria-label={`Remove ${bookById(id).title} from comparison`} onClick={() => toggleCompare(id)}><X size={12} /></button></span>)}</div>{compareIds.length >= 2 && <button className="button-dark-outline" onClick={() => setShowComparison((value) => !value)}>{showComparison ? "Close comparison" : "Compare these"} <ArrowRight size={15} /></button>}</div>}
-        {showComparison && compareIds.length >= 2 && <section className="comparison-panel" aria-label="Book comparison"><div className="comparison-heading"><div><span className="eyebrow">SIDE BY SIDE</span><h2>Different doors, different rooms.</h2></div><button className="modal-close" onClick={() => setShowComparison(false)} aria-label="Close comparison"><X size={17} /></button></div><div className="comparison-columns">{compareIds.map((id) => { const book = bookById(id); return <article className="comparison-column" key={id}><BookCover book={book} /><h3>{book.title}</h3><span className="continue-author">{book.author}</span><div><span className="eyebrow">THE READING FEEL</span><p>{book.experience}</p></div><div><span className="eyebrow">A CAVEAT TO CONSIDER</span><p>{book.caveat}</p></div><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Meet this book <ArrowRight size={13} /></button></article>; })}</div></section>}
+        {compareIds.length > 0 && <div className="compare-tray"><div><span className="eyebrow">A CLOSER LOOK</span><p>{compareIds.length} of up to 3 selected to compare</p></div><div className="compare-titles">{compareIds.map((id) => <span key={id}>{bookById(id, allBooks).title}<button aria-label={`Remove ${bookById(id, allBooks).title} from comparison`} onClick={() => toggleCompare(id)}><X size={12} /></button></span>)}</div>{compareIds.length >= 2 && <button className="button-dark-outline" onClick={() => setShowComparison((value) => !value)}>{showComparison ? "Close comparison" : "Compare these"} <ArrowRight size={15} /></button>}</div>}
+        {showComparison && compareIds.length >= 2 && <section className="comparison-panel" aria-label="Book comparison"><div className="comparison-heading"><div><span className="eyebrow">SIDE BY SIDE</span><h2>Different doors, different rooms.</h2></div><button className="modal-close" onClick={() => setShowComparison(false)} aria-label="Close comparison"><X size={17} /></button></div><div className="comparison-columns">{compareIds.map((id) => { const book = bookById(id, allBooks); return <article className="comparison-column" key={id}><BookCover book={book} /><h3>{book.title}</h3><span className="continue-author">{book.author}</span><div><span className="eyebrow">THE READING FEEL</span><p>{book.experience}</p></div><div><span className="eyebrow">A CAVEAT TO CONSIDER</span><p>{book.caveat}</p></div><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Meet this book <ArrowRight size={13} /></button></article>; })}</div></section>}
         {grouped.map((group, groupIndex) => <section className="shelf-section" key={group.title}><div className="shelf-heading"><div><span className="shelf-index">{String(groupIndex + 1).padStart(2, "0")} / A DIRECTION</span><h2>{group.title}</h2><p>{group.note}</p></div><span className="shelf-flourish"><Leaf size={17} /></span></div><div className="book-row">{group.items.map((book) => <BookCard key={`${group.title}-${book.id}`} book={book} saved={saved(book.id)} compared={compareIds.includes(book.id)} onOpen={() => go(`/books/${book.id}`)} onSave={() => toggleSave(book.id)} onCompare={() => toggleCompare(book.id)} />)}</div></section>)}
         <section className="wild-card"><div className="wild-mark"><Sprout size={24} /></div><div><span className="eyebrow">A DIFFERENT KIND OF DISCOVERY</span><h2>Something not quite like you expected.</h2><p>Try a topic a little beyond the threads you already know. Curiosity can grow sideways.</p></div><button className="text-link" onClick={() => { go("/books/art-of-noticing"); }}>Take a small detour <ArrowRight size={15} /></button></section>
       </>}
-      <p className="sample-disclaimer">Sample book details are editorial demo content. Covers are linked by ISBN where available; no authorized book excerpts or live recommendation service are connected in this demo.</p>
+      <p className="sample-disclaimer">Curated shelves are illustrative editorial picks; live search results come directly from Open Library. Covers load by ISBN where available.</p>
     </main>
   );
 }
@@ -473,7 +569,7 @@ function BookDetail({ book, state, update, go }: { book: Book; state: DemoState;
   return (
     <main className="book-detail-page page-frame">
       <button className="back-link" onClick={() => go("/explore")}><ArrowLeft size={15} /> Back to the bookshop</button>
-      <div className="detail-layout"><div className="detail-cover-wrap"><BookCover book={book} className="detail-cover" /><span className="cover-caption">A possibility to explore</span></div><div className="detail-copy"><span className="eyebrow">{book.shelf}</span><h1>{book.title}</h1><p className="detail-author">by {book.author} <span>·</span> {book.year}</p><p className="detail-intro">{book.description}</p><div className="metadata-line"><span>{book.form}</span><span>{book.complexity.split(";")[0]}</span></div><div className="detail-main-actions"><button className="button-primary" onClick={() => go(`/audition/${book.id}`)}>Try a Book Audition <ArrowRight size={16} /></button><button className={`save-detail ${saved ? "saved" : ""}`} onClick={() => update({ savedBookIds: saved ? state.savedBookIds.filter((id) => id !== book.id) : [...state.savedBookIds, book.id] })}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}{saved ? "In your library" : "Save for later"}</button></div><BookTranslateBar title={book.title} text={`${book.description} ${book.resonates}`} /><span className="metadata-honesty">Details are demo editorial notes. An authorized publisher preview is not connected here.</span></div></div>
+      <div className="detail-layout"><div className="detail-cover-wrap"><BookCover book={book} className="detail-cover" /><span className="cover-caption">A possibility to explore</span></div><div className="detail-copy"><span className="eyebrow">{book.shelf}</span><h1>{book.title}</h1><p className="detail-author">by {book.author} <span>·</span> {book.year}</p><p className="detail-intro">{book.description}</p><div className="metadata-line"><span>{book.form}</span><span>{book.complexity.split(";")[0]}</span></div><div className="detail-main-actions"><button className="button-primary" onClick={() => go(`/audition/${book.id}`)}>Try a Book Audition <ArrowRight size={16} /></button><button className={`save-detail ${saved ? "saved" : ""}`} onClick={() => update({ savedBookIds: saved ? state.savedBookIds.filter((id) => id !== book.id) : [...state.savedBookIds, book.id] })}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}{saved ? "In your library" : "Save for later"}</button>{book.openLibraryUrl && <a className="text-link" href={book.openLibraryUrl} target="_blank" rel="noreferrer">Open Library <ExternalLink size={13} /></a>}</div><BookTranslateBar title={book.title} text={`${book.description} ${book.resonates}`} /><span className="metadata-honesty">Details are demo editorial notes. An authorized publisher preview is not connected here.</span></div></div>
       <div className="detail-reading-notes"><section><span className="eyebrow">WHY THIS MIGHT SPEAK TO YOU</span><p>{book.resonates}</p></section><section><span className="eyebrow">WHAT READING IT FEELS LIKE</span><p>{book.experience}</p></section><section><span className="eyebrow">A THOUGHTFUL CAVEAT</span><p>{book.caveat}</p></section><section><span className="eyebrow">STYLE &amp; PACE</span><p>{book.complexity}</p><p className="detail-meta-inline">{book.form}</p></section><section className="detail-question"><span className="eyebrow">A QUESTION WORTH KEEPING</span><p>“{book.question}”</p><button className="text-link" onClick={() => go("/reflect")}>Carry this to Reflection Studio <ArrowRight size={14} /></button></section></div>
     </main>
   );
@@ -518,7 +614,8 @@ function SanctuaryHome({ state, update, go }: ExploreProps) {
 }
 
 function Library({ state, update, go }: ExploreProps) {
-  const saved = books.filter((book) => state.savedBookIds.includes(book.id));
+  const allBooks = [...books, ...(state.discoveredBooks ?? [])];
+  const saved = allBooks.filter((book) => state.savedBookIds.includes(book.id));
   return (
     <main className="library-page page-frame"><div className="page-heading-row"><div><SectionLabel number="05">Your personal shelves</SectionLabel><h1>A place for <em>possibilities.</em></h1><p>Books can wait here until you feel like meeting them.</p></div><span className="library-count"><BookMarked size={17} /> {saved.length} {saved.length === 1 ? "book" : "books"}</span></div>
       {saved.length ? <div className="library-shelf">{saved.map((book) => <article className="library-book" key={book.id}><button className="library-cover-button" onClick={() => go(`/books/${book.id}`)}><BookCover book={book} /></button><div className="library-book-copy"><span className="eyebrow">{book.shelf}</span><h2>{book.title}</h2><p className="continue-author">{book.author}</p><p>{book.resonates}</p><div className="library-book-actions"><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Get to know it <ArrowRight size={14} /></button><button className="text-link muted-action" onClick={() => go(`/audition/${book.id}`)}>Book Audition <ArrowRight size={13} /></button><button className="remove-saved" onClick={() => { update({ savedBookIds: state.savedBookIds.filter((id) => id !== book.id) }); toast("Removed from your shelves."); }}><Trash2 size={14} /> Remove</button></div></div></article>)}</div> : <div className="empty-shelf"><div className="empty-mark"><BookOpen size={27} /></div><span className="eyebrow">AN OPEN PAGE</span><h2>Your shelves are ready when you are.</h2><p>Explore a few thoughtful possibilities, then save the ones you’d like to return to. Nothing needs to be decided today.</p><button className="button-primary" onClick={() => go("/explore")}>Explore a little <ArrowRight size={15} /></button></div>}
@@ -531,6 +628,13 @@ function ReflectionStudio({ state, update }: { state: DemoState; update: (partia
   const [selectedBook, setSelectedBook] = useState("");
   const [language, setLanguage] = useState("English");
   const [docStatus, setDocStatus] = useState<string | null>(null);
+  const [recallModel, setRecallModel] = useState<string>(TOKEN_FACTORY_MODEL_OPTIONS[0].id);
+  const [generatingId, setGeneratingId] = useState<string | null>(null);
+  const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
+  const allBooks = [...books, ...(state.discoveredBooks ?? [])];
+  const dueReflections = state.reflections.filter(
+    (entry) => entry.recallQuestions?.length && (!entry.nextReviewAt || new Date(entry.nextReviewAt).getTime() <= Date.now()),
+  );
   const handleDocumentImport = async (file: File | undefined) => {
     if (!file) return;
     setDocStatus("Uploading to Document AI…");
@@ -548,6 +652,50 @@ function ReflectionStudio({ state, update }: { state: DemoState; update: (partia
       setDocStatus(null);
     }
   };
+  const generateRecallForEntry = async (entryId: string) => {
+    const entry = state.reflections.find((item) => item.id === entryId);
+    if (!entry || generatingId) return;
+    setGeneratingId(entryId);
+    try {
+      const quiz = await generateRecallClient({
+        reflectionText: entry.text,
+        bookTitle: entry.bookId ? bookById(entry.bookId, allBooks).title : undefined,
+        model: recallModel,
+      });
+      const nextReviewAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      update({
+        reflections: state.reflections.map((item) =>
+          item.id === entryId
+            ? {
+                ...item,
+                recallQuestions: quiz.questions,
+                realLifePrompt: quiz.realLifePrompt,
+                recallModel: quiz.model,
+                reviewIntervalDays: item.reviewIntervalDays ?? 1,
+                nextReviewAt,
+              }
+            : item,
+        ),
+      });
+      toast.success(`Active-recall quiz created with ${quiz.model} (Token Factory).`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not create recall questions.");
+    } finally {
+      setGeneratingId(null);
+    }
+  };
+  const markReviewed = (entryId: string, remembered: boolean) => {
+    update({
+      reflections: state.reflections.map((item) => {
+        if (item.id !== entryId) return item;
+        const current = item.reviewIntervalDays ?? 1;
+        const nextInterval = remembered ? (current === 1 ? 3 : current === 3 ? 7 : 14) : 1;
+        const nextReviewAt = new Date(Date.now() + nextInterval * 24 * 60 * 60 * 1000).toISOString();
+        return { ...item, reviewIntervalDays: nextInterval, nextReviewAt };
+      }),
+    });
+    toast.success(remembered ? "Nice — scheduled gently for a few days from now." : "We’ll bring this note back gently tomorrow.");
+  };
   const addReflection = () => {
     if (!draft.trim()) return;
     const reflection = { id: crypto.randomUUID(), text: draft.trim(), bookId: selectedBook || undefined, createdAt: new Date().toISOString() };
@@ -556,7 +704,7 @@ function ReflectionStudio({ state, update }: { state: DemoState; update: (partia
     toast.success("A thought worth keeping, saved here.");
   };
   return (
-    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>Write, speak, or import a note—then pause with a quiet reflection.</p></div></div><div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span><div className="reflection-prompt-chips">{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div></div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Private on this device</span><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><SarvamVoicePanel mode="reflection" language={language} textDraft={draft} useDictate dictateReference={summarizeCatalog(books)} onTranscript={(transcript, code) => { setDraft((current) => current ? `${current}\n${transcript}` : transcript); if (code && code !== "unknown") { const label = languageCodeToLabel(code); if (SARVAM_LANGUAGES.some((item) => item.label === label)) setLanguage(label); } }} context={{ interestTags: state.interestTags, answers: state.answers, bookTitle: selectedBook ? bookById(selectedBook).title : undefined, bookAuthor: selectedBook ? bookById(selectedBook).author : undefined, catalogSummary: summarizeCatalog(books) }} voiceLabel="Dictate" askLabel="Pause with AI" leadingAction={<label className="sarvam-upload-button" aria-disabled={Boolean(docStatus)}><FileUp size={14} /> {docStatus || "Import note"}<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden disabled={Boolean(docStatus)} onChange={(e) => { void handleDocumentImport(e.target.files?.[0]); e.target.value = ""; }} /></label>} trailingAction={<button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim()} onClick={addReflection}>Keep note <ArrowRight size={14} /></button>} /></div><div className="reflection-honesty"><span className="sarvam-dot" /><p>Powered by Sarvam AI — Dictate, Document AI, Mayura, Sarvam 105B &amp; Bulbul.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Your reflections</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><span>{state.reflections.length} saved</span></div>{state.reflections.length ? <div className="reflection-list">{state.reflections.map((entry) => <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId).title : "Your own thought"}</span></div><p>{entry.text}</p><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></article>)}</div> : <p className="empty-reflections">Your first reflection can be as small as one sentence.</p>}</section></main>
+    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>Write, speak, or import a note—then pause with a quiet reflection and active recall.</p></div></div>{dueReflections.length > 0 && <section className="recall-due-banner"><div><span className="eyebrow">DUE TO REVISIT · {dueReflections.length}</span><h3>{dueReflections[0].recallQuestions?.[0]?.prompt}</h3><p>{dueReflections[0].realLifePrompt}</p></div><div className="recall-due-actions"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(dueReflections[0].id, false)}>Revisit tomorrow</button><button type="button" className="button-primary reflection-save-btn" onClick={() => markReviewed(dueReflections[0].id, true)}>Remembered <Check size={13} /></button></div></section>}<div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span><div className="reflection-prompt-chips">{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div></div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Private on this device</span><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><SarvamVoicePanel mode="reflection" language={language} textDraft={draft} useDictate dictateReference={summarizeCatalog(books)} onTranscript={(transcript, code) => { setDraft((current) => current ? `${current}\n${transcript}` : transcript); if (code && code !== "unknown") { const label = languageCodeToLabel(code); if (SARVAM_LANGUAGES.some((item) => item.label === label)) setLanguage(label); } }} context={{ interestTags: state.interestTags, answers: state.answers, bookTitle: selectedBook ? bookById(selectedBook, allBooks).title : undefined, bookAuthor: selectedBook ? bookById(selectedBook, allBooks).author : undefined, catalogSummary: summarizeCatalog(books) }} voiceLabel="Dictate" askLabel="Pause with AI" leadingAction={<label className="sarvam-upload-button" aria-disabled={Boolean(docStatus)}><FileUp size={14} /> {docStatus || "Import note"}<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden disabled={Boolean(docStatus)} onChange={(e) => { void handleDocumentImport(e.target.files?.[0]); e.target.value = ""; }} /></label>} trailingAction={<button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim()} onClick={addReflection}>Keep note <ArrowRight size={14} /></button>} /></div><div className="reflection-honesty"><span className="sarvam-dot" /><p>Powered by Sarvam AI — Dictate, Document AI, Mayura, Sarvam 105B, Token Factory (GLM / Gemma / Qwen) &amp; Bulbul.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Your reflections</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><label className="recall-model-select"><span>Recall model:</span><select aria-label="Token Factory model for recall quiz" value={recallModel} onChange={(e) => setRecallModel(e.target.value)}>{TOKEN_FACTORY_MODEL_OPTIONS.map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}</select></label></div>{state.reflections.length ? <div className="reflection-list">{state.reflections.map((entry) => <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId, allBooks).title : "Your own thought"}</span></div><div className="reflection-entry-body"><p>{entry.text}</p><div className="reflection-entry-actions"><button type="button" className="sarvam-mini-button" disabled={generatingId === entry.id} onClick={() => void generateRecallForEntry(entry.id)}><Sparkles size={12} /> {generatingId === entry.id ? "Creating…" : entry.recallQuestions?.length ? "Refresh recall quiz" : "Create recall quiz"}</button>{entry.nextReviewAt && <span className="recall-schedule-pill">Next review: {new Date(entry.nextReviewAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ({entry.reviewIntervalDays ?? 1}d)</span>}</div>{entry.recallQuestions && entry.recallQuestions.length > 0 && <div className="recall-box"><span className="eyebrow">ACTIVE RECALL · {entry.recallModel || "TOKEN FACTORY"}</span>{entry.recallQuestions.map((q, idx) => { const hintKey = `${entry.id}-${idx}`; return <div key={hintKey} className="recall-item"><p><strong>Q{idx + 1}.</strong> {q.prompt}</p><button type="button" className="text-link recall-hint-btn" onClick={() => setRevealedHints((prev) => ({ ...prev, [hintKey]: !prev[hintKey] }))}>{revealedHints[hintKey] ? "Hide cue" : "Show cue"}</button>{revealedHints[hintKey] && <p className="recall-hint-text">{q.hint}</p>}</div>; })}{entry.realLifePrompt && <p className="recall-real-life"><em>Try noticing:</em> {entry.realLifePrompt}</p>}<div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(entry.id, false)}>Revisit tomorrow</button><button type="button" className="sarvam-mini-button recall-ok" onClick={() => markReviewed(entry.id, true)}><Check size={12} /> Remembered</button></div></div>}</div><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></article>)}</div> : <p className="empty-reflections">Your first reflection can be as small as one sentence.</p>}</section></main>
   );
 }
 
@@ -617,7 +765,7 @@ export default function Home() {
   const go = (path: string) => { setLocation(path); window.scrollTo({ top: 0, behavior: "auto" }); };
   const update = (partial: Partial<DemoState>) => setState((previous) => ({ ...previous, ...partial }));
   const dynamicBookMatch = location.match(/^\/(?:books|audition)\/([^/]+)/);
-  const dynamicBook = dynamicBookMatch ? bookById(decodeURIComponent(dynamicBookMatch[1])) : null;
+  const dynamicBook = dynamicBookMatch ? bookById(decodeURIComponent(dynamicBookMatch[1]), state.discoveredBooks ?? []) : null;
   const landing = location === "/" && !state.profileComplete;
   const mainContent = (() => {
     if (landing) return <Landing go={go} />;

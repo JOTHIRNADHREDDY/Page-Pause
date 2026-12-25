@@ -398,3 +398,130 @@ export async function parseDocumentNoteWithSarvam(
   }
   throw new Error("Document AI is taking longer than expected. Please try a shorter file.");
 }
+
+export async function transliterateWithSarvamClient(payload: {
+  text: string;
+  sourceLanguageCode?: string;
+  targetLanguageCode: string;
+}): Promise<{
+  ok: true;
+  transliteratedText: string;
+  sourceLanguageCode: string;
+  targetLanguageCode: string;
+  durationMs: number;
+}> {
+  const res = await fetch("/api/sarvam/translate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, mode: "transliterate" }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | { ok: true; transliteratedText: string; sourceLanguageCode: string; targetLanguageCode: string; durationMs: number }
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Transliteration failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export type GeneratedPortraitResponse = {
+  ok: true;
+  title: string;
+  note: string;
+  interestTags: string[];
+  readingStyle: string;
+  firstStep: string;
+  searchQueries: string[];
+  languageCode: string;
+  durationMs: number;
+};
+
+export async function generatePortraitClient(payload: {
+  answers: { question: string; answer: string }[];
+  preferredLanguage?: string;
+}): Promise<GeneratedPortraitResponse> {
+  const res = await fetch("/api/sarvam/portrait", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | GeneratedPortraitResponse
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Could not generate reading portrait (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export type RecallQuizResponse = {
+  ok: true;
+  questions: { prompt: string; hint: string }[];
+  realLifePrompt: string;
+  model: string;
+  durationMs: number;
+};
+
+export const TOKEN_FACTORY_MODEL_OPTIONS = [
+  { id: "glm5.3-flash", label: "GLM 5.3 Flash" },
+  { id: "gemma4", label: "Gemma 4 31B" },
+  { id: "qwen38-27b", label: "Qwen 3.8 27B" },
+] as const;
+
+export async function generateRecallClient(payload: {
+  reflectionText: string;
+  bookTitle?: string;
+  model?: string;
+}): Promise<RecallQuizResponse> {
+  const res = await fetch("/api/sarvam/recall", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | RecallQuizResponse
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Recall generation failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export async function discoverBooksLiveClient(payload: {
+  query?: string;
+  interestTags?: string[];
+  limit?: number;
+}): Promise<{ query: string; books: Book[] }> {
+  const res = await fetch("/api/books/discover", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | { ok: true; query: string; books: Book[] }
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Live book search failed (HTTP ${res.status}).`,
+    );
+  }
+  return { query: data.query, books: data.books };
+}

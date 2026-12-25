@@ -26,22 +26,22 @@ flowchart LR
 
 ---
 
-## What's Live vs. Planned
+## What's Live
 
-| Sarvam Product / Feature | Status | How Page & Pause Uses It |
+| Sarvam Product | Model / Endpoint | How Page & Pause Uses It |
 | --- | --- | --- |
-| **Sarvam 105B** (`sarvam-105b`) | **Live** | Personalized discovery, audition & reflection replies |
-| **Token Factory** (`api.sarvam.ai/v2/*`) | **Live** | Inference platform serving Sarvam 105B & Sarvam Prism |
-| **Sarvam Prism** (`sarvam-prism`) | **Live** | Instant calibrated shelf match, tone score & gentle-start signal |
-| **Saaras** (`saaras:v4`) | **Live** | Multilingual speech → text in Discovery & Book Audition |
-| **Dictate** (`dictate-v1`) | **Live** | Context-aware voice dictation grounded with book titles & authors |
-| **Bulbul** (`bulbul:v3`) | **Live** | Natural voice replies & read-aloud of translated text |
-| **Mayura / Sarvam Translate** (`mayura:v1`, `sarvam-translate:v1`) | **Live** | Translate replies & book overviews across 11 Indian languages + English |
-| **Document AI** (`/doc-ai/v1/job/parse`) | **Live** | Upload PDF/photo reading notes into Reflection Studio |
-| Google Books / Open Library, Auth & Cloud DB | Planned | Currently 5 sample books + browser `localStorage` |
-| Voice Agents (Samvaad), Content Studio & Cowork | Not used | Separate Sarvam hosted workspace products |
+| **Sarvam 105B** | `sarvam-105b` | Personalized discovery replies, AI Reading Portrait & reflection responses |
+| **Token Factory** | `glm5.3-flash`, `gemma4`, `qwen38-27b` | Open-weight LLMs generating Active Recall quizzes & book search queries |
+| **Sarvam Prism** | `sarvam-prism` | Instant shelf match, tone score & gentle-start signal with probabilities |
+| **Saaras** | `saaras:v4` | Multilingual speech → text in Discovery & Book Audition |
+| **Bulbul** | `bulbul:v3` | Natural voice replies & read-aloud of translated book overviews |
+| **Dictate** | `dictate-v1` | Book-aware voice dictation grounded with book titles & authors |
+| **Mayura / Sarvam Translate** | `mayura:v1`, `sarvam-translate:v1`, `/transliterate`, `/text-lid` | Translate, transliterate & auto-detect 11 Indian languages + English |
+| **Document AI** | `/doc-ai/v1/job/parse` | Upload PDF/photo reading notes straight into Reflection Studio |
 
-> **Honesty note:** The current demo uses 5 illustrative sample books (no fabricated quotes or unauthorized excerpts) and keeps saved progress local to your browser. `SARVAM_API_KEY` stays server-side only.
+Plus **live Open Library book search** (`/api/books/discover`) alongside 5 curated starter books and **gentle spaced-repetition recall** (`1 → 3 → 7 → 14 days`, saved in browser `localStorage`).
+
+> **Not used (separate hosted workspaces):** Voice Agents (Samvaad), Content Studio & Cowork. All API keys stay server-side only.
 
 ---
 
@@ -100,13 +100,17 @@ Open `http://localhost:3000`.
 
 ```text
 Page-Pause/
-├── api/                         # Vercel serverless functions (Sarvam pipeline)
+├── api/                         # Vercel serverless functions
 │   ├── _sarvam.ts               # Shared Sarvam AI adapters
+│   ├── books/
+│   │   └── discover.ts          # Token Factory query + Open Library live search
 │   └── sarvam/
 │       ├── health.ts            # Live model status endpoint
 │       ├── voice-turn.ts        # Saaras → Sarvam 105B → Bulbul
+│       ├── portrait.ts          # Sarvam 105B Reading Portrait + /text-lid
+│       ├── recall.ts            # Token Factory open-weight Active Recall quiz
 │       ├── prism.ts             # Sarvam Prism (decisions/routing)
-│       ├── translate.ts         # Mayura / Sarvam Translate
+│       ├── translate.ts         # Mayura / Sarvam Translate, transliterate & LID
 │       ├── dictate.ts           # Dictate (book-aware STT)
 │       ├── document.ts          # Document AI (PDF/photo note parsing)
 │       └── speak.ts             # Bulbul TTS for translated text

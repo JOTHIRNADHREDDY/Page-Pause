@@ -1,9 +1,18 @@
 export type Answer = { question: string; answer: string };
+export type RecallQuestion = {
+  prompt: string;
+  hint: string;
+};
 export type Reflection = {
   id: string;
   text: string;
   bookId?: string;
   createdAt: string;
+  recallQuestions?: RecallQuestion[];
+  realLifePrompt?: string;
+  recallModel?: string;
+  reviewIntervalDays?: number;
+  nextReviewAt?: string;
 };
 export type ReadingSession = {
   id: string;
@@ -26,12 +35,20 @@ export type Book = {
   caveat: string;
   question: string;
   palette: string;
+  source?: "curated" | "openlibrary";
+  openLibraryUrl?: string;
 };
 export type DemoState = {
   answers: Answer[];
   profileComplete: boolean;
   interestTags: string[];
   portraitNote: string;
+  portraitTitle?: string;
+  readingStyle?: string;
+  firstStep?: string;
+  searchQueries?: string[];
+  portraitGeneratedByAI?: boolean;
+  discoveredBooks?: Book[];
   savedBookIds: string[];
   currentBookId: string;
   readingProgress: number;
@@ -178,8 +195,8 @@ export function saveDemoState(state: DemoState): void {
   }
 }
 
-export function bookById(id: string): Book {
-  return books.find((book) => book.id === id) ?? books[0];
+export function bookById(id: string, extraBooks: Book[] = []): Book {
+  return [...books, ...extraBooks].find((book) => book.id === id) ?? books[0];
 }
 
 export function getAdaptiveQuestion(firstAnswer: string): string {

@@ -9,7 +9,14 @@ export const SARVAM_MODELS = {
   prism: "sarvam-prism",
   dictate: "dictate-v1",
   docAi: "doc-ai-v1",
+  tokenFactory: "glm5.3-flash",
 } as const;
+
+export const TOKEN_FACTORY_MODELS = [
+  "glm5.3-flash",
+  "gemma4",
+  "qwen38-27b",
+] as const;
 
 export const DEFAULT_SPEAKER = "ritu";
 
@@ -664,5 +671,286 @@ export async function getDocumentParseJob(jobId: string): Promise<{
     status: "completed",
     extractedText: chunks.join("\n\n").trim(),
     pagesProcessed,
+  };
+}
+
+export async function detectLanguageWithSarvam(text: string): Promise<{
+  languageCode: string;
+  scriptCode: string | null;
+  durationMs: number;
+}> {
+  const key = getSarvamApiKey();
+  const t0 = Date.now();
+  const res = await fetch(`${SARVAM_BASE}/text-lid`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": key,
+    },
+    body: JSON.stringify({ input: text.trim().slice(0, 1000) }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    console.error("Sarvam text-lid error:", res.status, errText.slice(0, 200));
+    return { languageCode: "en-IN", scriptCode: null, durationMs: Date.now() - t0 };
+  }
+
+  const data = (await res.json()) as { language_code?: string; script_code?: string };
+  return {
+    languageCode: data.language_code ?? "en-IN",
+    scriptCode: data.script_code ?? null,
+    durationMs: Date.now() - t0,
+  };
+}
+
+export async function transliterateWithSarvam(params: {
+  text: string;
+  sourceLanguageCode?: string;
+  targetLanguageCode: string;
+}): Promise<{
+  transliteratedText: string;
+  sourceLanguageCode: string;
+  targetLanguageCode: string;
+  durationMs: number;
+}> {
+  const key = getSarvamApiKey();
+  const target = normalizeLanguageCode(params.targetLanguageCode);
+  if (target === "unknown") {
+    throw new Error("Please select a target language to transliterate into.");
+  }
+  const sourceInput = normalizeLanguageCode(params.sourceLanguageCode);
+  const source = sourceInput === "unknown" ? "en-IN" : sourceInput;
+
+  const t0 = Date.now();
+  const res = await fetch(`${SARVAM_BASE}/transliterate`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": key,
+    },
+    body: JSON.stringify({
+      input: params.text.trim().slice(0, 1000),
+      source_language_code: source,
+      target_language_code: target,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    console.error("Sarvam transliterate error:", res.status, errText.slice(0, 300));
+    throw new Error(`Transliteration failed (${res.status}).`);
+  }
+
+  const data = (await res.json()) as {
+    transliterated_text?: string;
+    source_language_code?: string;
+  };
+  if (!data.transliterated_text) {
+    throw new Error("Transliteration returned empty text.");
+  }
+  return {
+    transliteratedText: data.transliterated_text,
+    sourceLanguageCode: data.source_language_code ?? source,
+    targetLanguageCode: target,
+    durationMs: Date.now() - t0,
+  };
+}
+
+function extractJsonObject<T>(raw: string): T | null {
+  const cleaned = raw.replace(/```(?:json)?/gi, "").replace(/```/g, "").trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try {
+      return JSON.parse(match[0]) as T;
+    } catch {
+      return null;
+    }
+  }
+}
+
+export type GeneratedPortrait = {
+  title: string;
+  note: string;
+  interestTags: string[];
+  readingStyle: string;
+  firstStep: string;
+  searchQueries: string[];
+  languageCode: string;
+  durationMs: number;
+};
+
+export async function generatePortraitWithSarvam(params: {
+  answers: { question: string; answer: string }[];
+  preferredLanguage?: string;
+}): Promise<GeneratedPortrait> {
+  const key = getSarvamApiKey();
+  const t0 = Date.now();
+  const combined = params.answers.map((a) => a.answer).join(" ").trim();
+  const detected =
+    params.preferredLanguage && normalizeLanguageCode(params.preferredLanguage) !== "unknown"
+      ? { languageCode: normalizeLanguageCode(params.preferredLanguage) }
+      : await detectLanguageWithSarvam(combined || "curious reader");
+
+  const answerText = params.answers
+    .map((a, i) => `${i + 1}. ${a.question}\n   Reader: ${a.answer}`)
+    .join("\n");
+
+  const languageNote =
+    detected.languageCode && detected.languageCode !== "en-IN" && LANGUAGE_NAMES[detected.languageCode]
+      ? `Write "title", "note", "readingStyle", and "firstStep" naturally in ${LANGUAGE_NAMES[detected.languageCode]}. Keep "interestTags" concise and "searchQueries" in simple English keywords suitable for Open Library book search.`
+      : `Write all fields in warm, natural English.`;
+
+  const res = await fetch(`${SARVAM_BASE}/v2/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": key,
+    },
+    body: JSON.stringify({
+      model: SARVAM_MODELS.llm,
+      reasoning_effort: "low",
+      temperature: 0.6,
+      max_tokens: 2200,
+      messages: [
+        {
+          role: "system",
+          content: [
+            "You create an editable, non-judgmental Reading Portrait for Page & Pause from a reader's answers.",
+            "Return ONLY a valid JSON object (no markdown fences or commentary) with these exact keys:",
+            '- "title": short poetic 2-4 word identity (e.g. "The Living Observer")',
+            '- "note": 1-2 warm sentences reflecting what draws this reader in, grounded in their answers',
+            '- "interestTags": array of 3-5 short 2-3 word themes',
+            '- "readingStyle": 1 short sentence describing how they might enjoy reading',
+            '- "firstStep": 1 short sentence suggesting a gentle, low-pressure way to begin',
+            '- "searchQueries": array of 2 short Open Library book search keyword phrases (2-4 words each, e.g. "forest ecology essays", "creative process habits")',
+            languageNote,
+          ].join("\n"),
+        },
+        { role: "user", content: answerText || "I am curious and looking for a gentle place to start reading." },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    console.error("Sarvam portrait error:", res.status, errText.slice(0, 300));
+    throw new Error(`Could not generate reading portrait (${res.status}).`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: { message?: { content?: string | null } }[];
+  };
+  const raw = data.choices?.[0]?.message?.content ?? "";
+  const parsed = extractJsonObject<Partial<GeneratedPortrait>>(raw);
+  if (!parsed || !parsed.title || !parsed.note) {
+    throw new Error("Sarvam 105B returned an unreadable portrait format.");
+  }
+
+  return {
+    title: String(parsed.title).trim().slice(0, 60),
+    note: String(parsed.note).trim().slice(0, 320),
+    interestTags: Array.isArray(parsed.interestTags) && parsed.interestTags.length
+      ? parsed.interestTags.map((t) => String(t).trim()).filter(Boolean).slice(0, 5)
+      : ["Everyday curiosity", "Thoughtful stories"],
+    readingStyle: String(parsed.readingStyle || "Start with approachable chapters and leave room to pause.").trim(),
+    firstStep: String(parsed.firstStep || "Try a few quiet pages at a time, with no pace to chase.").trim(),
+    searchQueries: Array.isArray(parsed.searchQueries) && parsed.searchQueries.length
+      ? parsed.searchQueries.map((q) => String(q).trim()).filter(Boolean).slice(0, 2)
+      : ["curiosity essays non fiction"],
+    languageCode: detected.languageCode,
+    durationMs: Date.now() - t0,
+  };
+}
+
+export type RecallQuizResult = {
+  questions: { prompt: string; hint: string }[];
+  realLifePrompt: string;
+  model: string;
+  durationMs: number;
+};
+
+export async function generateRecallWithTokenFactory(params: {
+  reflectionText: string;
+  bookTitle?: string;
+  model?: string;
+}): Promise<RecallQuizResult> {
+  const key = getSarvamApiKey();
+  const chosenModel = TOKEN_FACTORY_MODELS.includes(
+    params.model as (typeof TOKEN_FACTORY_MODELS)[number],
+  )
+    ? (params.model as string)
+    : SARVAM_MODELS.tokenFactory;
+
+  const t0 = Date.now();
+  const res = await fetch(`${SARVAM_BASE}/v2/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": key,
+    },
+    body: JSON.stringify({
+      model: chosenModel,
+      temperature: 0.5,
+      max_tokens: 900,
+      messages: [
+        {
+          role: "system",
+          content: [
+            "You help a reader remember what stayed with them using gentle active recall.",
+            "Ground every question strictly in the reader's own reflection note — never invent book quotes or facts not supported by their note.",
+            "Return ONLY a valid JSON object (no markdown) with exact keys:",
+            '- "questions": array of 2 objects, each with "prompt" (a thoughtful recall question in the same language as the note) and "hint" (a concise 1-sentence cue grounded in the note)',
+            '- "realLifePrompt": 1 short gentle sentence inviting the reader to notice or try the idea in everyday life',
+          ].join("\n"),
+        },
+        {
+          role: "user",
+          content: `${params.bookTitle ? `Book: ${params.bookTitle}\n` : ""}Reader's reflection:\n${params.reflectionText.trim().slice(0, 1600)}`,
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    console.error("Token Factory recall error:", chosenModel, res.status, errText.slice(0, 300));
+    throw new Error(`Recall generation failed (${res.status}).`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: { message?: { content?: string | null } }[];
+    model?: string;
+  };
+  const raw = data.choices?.[0]?.message?.content ?? "";
+  const parsed = extractJsonObject<{
+    questions?: { prompt?: string; hint?: string }[];
+    realLifePrompt?: string;
+  }>(raw);
+
+  const questions = Array.isArray(parsed?.questions)
+    ? parsed!.questions
+        .filter((q) => q?.prompt?.trim())
+        .slice(0, 3)
+        .map((q) => ({
+          prompt: String(q.prompt).trim(),
+          hint: String(q.hint || "Revisit the main thread in your own words.").trim(),
+        }))
+    : [];
+
+  if (!questions.length) {
+    throw new Error("Could not generate recall questions from that note.");
+  }
+
+  return {
+    questions,
+    realLifePrompt: String(
+      parsed?.realLifePrompt || "Where might you notice this idea in your own day today?",
+    ).trim(),
+    model: data.model ?? chosenModel,
+    durationMs: Date.now() - t0,
   };
 }

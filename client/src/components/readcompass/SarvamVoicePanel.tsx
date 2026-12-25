@@ -12,6 +12,7 @@ import {
   runSarvamVoiceTurn,
   speakWithBulbulClient,
   translateWithSarvamClient,
+  transliterateWithSarvamClient,
   type SarvamMode,
   type SarvamPrismResponse,
   type SarvamVoiceTurnResponse,
@@ -267,22 +268,35 @@ export default function SarvamVoicePanel({
     void processTurn({ text: textDraft.trim() });
   };
 
-  const handleTranslateReply = async () => {
+  const handleTranslateReply = async (mode: "translate" | "transliterate" = "translate") => {
     if (!result?.replyText || translating) return;
     setTranslating(true);
     try {
-      const res = await translateWithSarvamClient({
-        text: result.replyText,
-        sourceLanguageCode: result.languageCode,
-        targetLanguageCode: translateTarget,
-      });
-      setTranslated({
-        text: res.translatedText,
-        lang: res.targetLanguageCode,
-        model: res.model,
-      });
+      if (mode === "transliterate") {
+        const res = await transliterateWithSarvamClient({
+          text: result.replyText,
+          sourceLanguageCode: result.languageCode,
+          targetLanguageCode: translateTarget,
+        });
+        setTranslated({
+          text: res.transliteratedText,
+          lang: res.targetLanguageCode,
+          model: "transliterate",
+        });
+      } else {
+        const res = await translateWithSarvamClient({
+          text: result.replyText,
+          sourceLanguageCode: result.languageCode,
+          targetLanguageCode: translateTarget,
+        });
+        setTranslated({
+          text: res.translatedText,
+          lang: res.targetLanguageCode,
+          model: res.model,
+        });
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Translation failed.");
+      toast.error(err instanceof Error ? err.message : "Language conversion failed.");
     } finally {
       setTranslating(false);
     }
@@ -445,10 +459,18 @@ export default function SarvamVoicePanel({
             <button
               type="button"
               className="sarvam-mini-button"
-              onClick={() => void handleTranslateReply()}
+              onClick={() => void handleTranslateReply("translate")}
               disabled={translating}
             >
-              {translating ? "Translating…" : "Translate (Mayura)"}
+              {translating ? "Working…" : "Translate"}
+            </button>
+            <button
+              type="button"
+              className="sarvam-mini-button"
+              onClick={() => void handleTranslateReply("transliterate")}
+              disabled={translating}
+            >
+              Transliterate
             </button>
           </div>
 

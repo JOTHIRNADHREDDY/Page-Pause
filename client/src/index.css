@@ -937,3 +937,52 @@ h1 em, h2 em, p em { font-weight: 400; }
   .reflection-save-btn { width: 100%; }
   .sarvam-badge { margin-left: 0; width: 100%; }
 }
+
+/* Live book search, AI Portrait actions & Active Recall */
+.portrait-head-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.live-search-bar {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 18px; padding: 6px 6px 6px 14px;
+  border: 1px solid #d5d8cc; border-radius: 8px; background: var(--paper);
+  color: #6b7666;
+}
+.live-search-bar input {
+  flex: 1; min-width: 0; height: 34px; border: 0; outline: 0;
+  background: transparent; color: var(--charcoal); font-size: 12px;
+}
+.live-search-btn { min-height: 34px; padding: 0 14px; font-size: 10px; white-space: nowrap; }
+.recall-due-banner {
+  display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap;
+  margin: 20px 0 4px; padding: 16px 18px;
+  border: 1px solid #cad4c2; border-radius: 8px; background: #edf1e7;
+}
+.recall-due-banner h3 { margin: 6px 0 4px; font-size: 18px; }
+.recall-due-banner p { margin: 0; color: #5f695b; font-size: 11px; }
+.recall-due-actions { display: flex; align-items: center; gap: 8px; }
+.recall-model-select { display: inline-flex; align-items: center; gap: 7px; color: #6e7469; font-size: 10px; }
+.recall-model-select select {
+  height: 32px; padding: 0 9px; border: 1px solid #d2d6ca; border-radius: 6px;
+  background: var(--paper); color: var(--forest); font-size: 10px;
+}
+.reflection-entry-body > p { margin: 0; color: #51554c; font-family: var(--serif); font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
+.reflection-entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 11px; }
+.recall-schedule-pill { color: #6d7868; font-size: 9px; letter-spacing: .03em; }
+.recall-box {
+  margin-top: 12px; padding: 13px 15px;
+  border-left: 2px solid var(--amber); border-radius: 0 6px 6px 0; background: #f3f5ee;
+}
+.recall-item { margin-top: 9px; }
+.recall-item p { margin: 0 0 3px; color: var(--forest); font-size: 12px; line-height: 1.5; }
+.recall-hint-btn { font-size: 9px; }
+.recall-hint-text { margin-top: 4px !important; color: #5e6659 !important; font-size: 11px !important; }
+.recall-real-life { margin: 11px 0 0; color: #5a6356; font-size: 11px; }
+.recall-review-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+.recall-ok { background: #e7ede2; border-color: #9ab091; }
+@media (max-width: 700px) {
+  .live-search-bar { flex-wrap: wrap; padding: 8px 10px; }
+  .live-search-bar input { width: 100%; }
+  .live-search-btn { width: 100%; }
+  .recall-due-actions { width: 100%; }
+  .recall-due-actions button { flex: 1; justify-content: center; }
+  .reflection-entry-body { grid-column: 1 / -1; grid-row: 2; }
+}
