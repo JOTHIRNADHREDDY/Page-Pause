@@ -1,45 +1,154 @@
 # Page & Pause — Architecture & Design
 
-## Overview
-A responsive client-side single-page application on the initialized React 19 + TypeScript + Vite + Tailwind project, using Wouter for route state, Framer Motion for restrained transitions, and Lucide icons. The MVP does not require server/database resources. Browser localStorage persists demo progress. Replaceable typed service interfaces isolate future discovery, profile, books, audition, library, session, reflection, and speech integrations; current implementation is explicitly mock data and local-only behavior.
+## 1. Overview
 
-**Hackathon framing:** Sarvam Year-End Hackathon · Read More Books · Resolution 01. The landing narrative explicitly connects curiosity-led discovery and gentle reading habits (read more) with the reflection practice that helps ideas stay and connect to life (remember more).
+**Page & Pause** is a responsive client-side single-page application (SPA) built with **React 19**, **TypeScript**, **Vite 8**, **Tailwind CSS v4**, **Wouter**, **Framer Motion**, and **Lucide Icons**.
 
-## Design direction
-**Movement:** Independent bookstore editorial with botanical-journal and contemporary digital-library influences, as requested.
+The MVP requires **no backend server or database**: all interactive state persists in browser `localStorage`, and future AI, book retrieval, and Sarvam speech integrations are isolated behind typed service contracts in [`client/src/lib/readcompass.ts`](client/src/lib/readcompass.ts).
 
-**Core principles:** (1) Personal discovery before book lists. (2) One calm decision at a time. (3) Editorial clarity rather than dashboard density. (4) Progress without pressure.
+- **Production URL:** [https://page-pause.vercel.app](https://page-pause.vercel.app)
+- **Hackathon context:** Sarvam Year-End Hackathon · *Read More Books — Resolution 01*
+- **Design intent:** Independent bookstore editorial aesthetic with botanical-journal calm—prioritizing curiosity over popularity and reflection over streaks.
 
-**Color philosophy:** Warm ivory and parchment create a tactile quiet reading surface; forest green grounds trust and growth; sage suggests unfolding curiosity; amber adds a small touch of warmth; charcoal carries legible text. Tokens mirror the provided palette.
+---
 
-**Layout paradigm:** Minimal horizontal editorial masthead, generous asymmetrical hero spread, quiet persistent desktop navigation, and single-column mobile reading flow. Personal discovery and a current thought stay prominent; dense grids are avoided.
+## 2. System Architecture
 
-**Signature elements:** (1) An open-page mark with twin pause bars, reflecting reading and reflection. (2) Fine branching curiosity lines and seed-like markers to show ideas connecting without score-based charts. (3) Warm paper rules, folio labels, and book-jacket colors to evoke a thoughtful independent bookstore.
+```mermaid
+flowchart LR
+    User["Reader (Browser)"] --> SPA["Page & Pause SPA\n(React 19 + Wouter)"]
+    SPA --> Views["Home.tsx Views\n(/, /discover, /portrait, /explore,\n/books/:id, /audition/:id,\n/library, /reflect, /you, /garden)"]
+    Views --> State["DemoState\n(readcompass.ts)"]
+    State <--> Storage["localStorage\n(readcompass-demo-v1)"]
+    Views --> Mock["mockServices\n(Local delays + static catalog)"]
+    Mock -. "Future swap via\nfutureServiceContracts" .-> FutureAPI["Planned Backend API\n(FastAPI + Sarvam STT/TTS + LLM)"]
 
-**Interaction philosophy:** Begin without sign-in. Ask one question at a time. Explain why a book may resonate, include a credible caveat, and treat dismissal as preference learning. Provide visible edit, skip, and back actions. Voice remains opt-in and honestly marked as a future integration.
+    subgraph Hosting["Static Hosting (Vercel / optional GH Pages)"]
+        CDN["dist/public\n(index.html, assets/, images/, api/platform/config.js)"]
+    end
 
-**Animation:** Brief opacity/position reveals and gentle botanical growth, never blocking actions. Honor `prefers-reduced-motion`. No autoplay sound.
+    CDN --> User
+```
 
-**Typography:** Playfair Display or Lora for expressive display/editorial headings; Inter for UI and body text. Strong readable hierarchy, comfortable line length, restrained italics.
+### Active MVP vs. Inherited Template Scaffolding
 
-**Brand essence:** A calm reading companion for curious people who want to find books worth staying with and keep the ideas that matter; thoughtful, curious, and unhurried.
+The repository was initialized from a full-stack template (`React / Express / tRPC / Drizzle`), so the repo contains both the active client MVP and optional server scaffolding:
 
-**Brand voice:** Clear, warm, grounded, and invitational. Examples: “Forget books for a moment. What are you curious about?” and “A book doesn't have to be for everyone to be right for you.”
+| Layer | Location | Status in MVP |
+| --- | --- | --- |
+| **Client SPA** | `client/` | **Active** — deployed as static files from `dist/public` |
+| **State & Mock Services** | `client/src/lib/readcompass.ts` | **Active** — 5 illustrative books, adaptive prompt logic, `localStorage` persistence |
+| **Static Public Config** | `vite.config.ts` → `dist/public/api/platform/config.js` | **Active** — emits empty runtime config safely with no secrets |
+| **Express / tRPC / Drizzle** | `server/`, `shared/`, `drizzle/` | **Inherited / Unused** — preserved for optional future full-stack work |
 
-**Wordmark & logo:** Page & Pause wordmark paired with a simple open-book mark and small pause bars in warm amber, signaling a reading moment held gently.
+---
 
-**Signature brand color:** Deep forest `#233D32`, softened by warm ivory and sage.
+## 3. Application Routes & User Flow
 
-## Structure and data flow
-- `client/src/pages/Home.tsx`: app shell and stateful experience (landing, discovery, portrait, discover shelves, book detail/audition, library, reflection, personal space/garden) while sharing top and mobile navigation.
-- `client/src/lib/readcompass.ts`: typed demo models, sample books, local persistence utilities, mock async service interfaces and behavior.
-- `client/src/index.css`: global design tokens, typography, responsive layout, accessible states and motion preference.
-- `client/index.html`: document metadata and font loading.
-- `public/manus-routes.json`: stable page routes for revisitable views.
-- `requirements.md`: source-of-truth product requirements.
+Routing is handled by Wouter wrapped with `<WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>` in [`client/src/App.tsx`](client/src/App.tsx), allowing seamless operation on both root paths (`/`) and subpaths (`/Page-Pause/`).
 
-## Services and honesty
-The mock service exposes discovery turns, portrait derivation, book collection/detail data, audition feedback, reading log, and reflection operations. It uses a local delay for gentle transition states only, never claims live AI retrieval. The voice button explains that Sarvam speech is not connected; no microphone permission is requested. Book sample records are marked illustrative; preview screens show only original descriptive text unless a real authorized preview URL is present.
+```mermaid
+flowchart TD
+    Landing["/ (Landing Invitation)\nwhen !profileComplete"] --> Discover["/discover\n(Curiosity Questions)"]
+    Discover --> Portrait["/portrait\n(Editable Reading Portrait)"]
+    Portrait --> Explore["/explore\n(Personal Bookshop Shelves)"]
+    Explore --> Detail["/books/:id\n(Book Details & Caveats)"]
+    Detail --> Audition["/audition/:id\n(Book Audition & Reaction)"]
+    Audition --> Library["/library\n(Saved Books)"]
+    Explore --> Sanctuary["/ (Sanctuary Home)\nwhen profileComplete"]
+    Library --> Reflect["/reflect\n(Reflection Studio)"]
+    Sanctuary --> You["/you\n(Reading Journey)"]
+    You --> Garden["/garden\n(Knowledge Garden)"]
+```
 
-## Quality and delivery
-Use the configured TypeScript diagnostics, `pnpm check`, `pnpm build:static`, verify the route manifest and HTTP readiness in Preview. Keep the app usable without an account and preserve existing starter infrastructure.
+| Route | Component View | Notes |
+| --- | --- | --- |
+| `/` | `Landing` or `SanctuaryHome` | Switches automatically once `state.profileComplete` is `true` |
+| `/discover` | `Discovery` or `Explore` | One-question-at-a-time onboarding before profile completion; shows bookshop afterward |
+| `/portrait` | `Portrait` | Editable interest tags and reading portrait note (falls back to `Discovery` if incomplete) |
+| `/explore` | `Explore` | Shelves organized by personal questions rather than popularity |
+| `/books/:id` | `BookDetail` | Resonance explanation, experience, complexity, form, and candid caveat |
+| `/audition/:id` | `Audition` | Original descriptive orientation, text size & warm-page controls, reaction capture |
+| `/library` | `Library` | Saved books and quick access to reading/reflection |
+| `/reflect` | `ReflectionStudio` | Create, edit, and delete reflections stored locally |
+| `/you` | `YouPage` | Reading sessions, daily gentle goal, reminder toggle, and reset options |
+| `/garden` | `KnowledgeGarden` | Lightweight view of curiosity threads and saved reflections |
+| `/404` | `NotFound` | Explicit 404 page; all other routes fall through to `Home` |
+
+The canonical route list is mirrored in [`client/public/manus-routes.json`](client/public/manus-routes.json).
+
+---
+
+## 4. State Model & Persistence
+
+All user progress is stored client-side under `STORAGE_KEY = "readcompass-demo-v1"` in [`client/src/lib/readcompass.ts`](client/src/lib/readcompass.ts):
+
+```ts
+type DemoState = {
+  answers: { question: string; answer: string }[];
+  profileComplete: boolean;
+  interestTags: string[];
+  portraitNote: string;
+  savedBookIds: string[];
+  currentBookId: string;
+  readingProgress: number;
+  dailyGoalMinutes: number;
+  dailyMinutes: number;
+  dayKey: string;            // Resets dailyMinutes automatically on a new calendar day (en-CA)
+  sessions: ReadingSession[];
+  reflections: Reflection[];
+  feedback: Record<string, string>;
+  remindersEnabled: boolean;
+  warmMode: boolean;
+};
+```
+
+- **Graceful degradation:** `loadDemoState()` merges persisted values with `createInitialState()` defaults and handles missing or corrupted storage safely; `saveDemoState()` catches storage errors so the UI remains usable in restricted browsing contexts.
+- **Daily rhythm without pressure:** `dayKey` resets `dailyMinutes` to `0` each day without punitive streak penalties.
+- **No fabricated content:** Book records are clearly labeled illustrative demo entries (`5` books), and Book Audition displays original descriptive text rather than copyrighted excerpts.
+
+---
+
+## 5. Future Service Contracts
+
+`mockServices` currently provides brief local delays (`acknowledgeDiscoveryTurn`, `getBookShelf`) and reports `voiceAvailability: "not-connected"`. When a backend is connected (e.g., FastAPI + Sarvam STT/TTS + LLM), `futureServiceContracts` defines the intended integration boundary:
+
+| Capability | Method | Planned Path |
+| --- | --- | --- |
+| Discovery turns | `POST` | `/api/discovery/turns` |
+| Reading profile generation | `POST` | `/api/reading-profile` |
+| Personalized book shelves | `GET` | `/api/books/collections` |
+| Audition feedback | `POST` | `/api/auditions/feedback` |
+| Library sync | `GET` | `/api/library` |
+| Reading sessions | `POST` | `/api/reading-sessions` |
+| Reflections CRUD | `POST` | `/api/reflections` |
+| Speech-to-Text (Sarvam) | `POST` | `/api/speech/transcriptions` |
+| Text-to-Speech (Sarvam) | `POST` | `/api/speech/synthesis` |
+| Language model responses | `POST` | `/api/assistant/responses` |
+
+No API keys or secrets are bundled into the frontend.
+
+---
+
+## 6. Design System
+
+- **Aesthetic:** Independent bookstore editorial with subtle botanical-journal details.
+- **Core principles:** Personal discovery before book lists; one calm decision at a time; editorial clarity over dashboard density; progress without pressure.
+- **Color palette:**
+  - Warm ivory `#F7F4ED` (primary reading surface)
+  - Natural parchment `#E9E2D5` (subtle panels and rules)
+  - Deep forest green `#233D32` (signature brand color)
+  - Soft sage `#B9C8AD` (curiosity and botanical accents)
+  - Muted amber `#C58B52` (warm pause marks and highlights)
+  - Soft charcoal `#252525` (body ink)
+- **Typography:** **Playfair Display** for editorial headings and **DM Sans** for UI/body text (loaded in [`client/index.html`](client/index.html)).
+- **Accessibility & motion:** Semantic controls, keyboard focus states, warm reading mode, text scaling in Book Audition, and `prefers-reduced-motion` honored throughout Framer Motion transitions.
+
+---
+
+## 7. Build, Assets & Deployment
+
+- **Vite base path:** [`vite.config.ts`](vite.config.ts) sets `base: process.env.VITE_BASE_PATH || "/"` so assets, `%BASE_URL%api/platform/config.js`, and Wouter routing work on both root domains (Vercel) and subpaths (GitHub Pages).
+- **Editorial images:** [`client/src/pages/Home.tsx`](client/src/pages/Home.tsx) serves bundled images from `client/public/images/` (`reading-fallback.jpg`, `book-audition-fallback.jpg`) whenever `VITE_USE_LOCAL_IMAGES === "true"` or `import.meta.env.BASE_URL !== "/"`, preventing 404 requests to platform-only `/manus-storage/` paths.
+- **Vercel (`vercel.json`):** Runs `VITE_USE_LOCAL_IMAGES=true pnpm build:static`, publishes `dist/public`, and rewrites non-asset paths (`/((?!assets/|images/|api/).*)`) to `/index.html` for client-side routing. Every push to `main` auto-deploys to [https://page-pause.vercel.app](https://page-pause.vercel.app).
+- **GitHub Pages (optional):** [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) builds with `VITE_BASE_PATH=/Page-Pause/` and copies `index.html` to `404.html` for SPA deep-link support.
