@@ -46,8 +46,14 @@ import {
   type DemoState,
 } from "@/lib/readcompass";
 
-const HERO_IMAGE = "/manus-storage/public/async-images/GKrXHMQRJmWswneyObkiZi/image-1.webp";
-const AUDITION_IMAGE = "/manus-storage/public/async-images/GKrXHMQRJmWswneyObkiZi/image-2.webp";
+const HERO_FALLBACK = `${import.meta.env.BASE_URL}images/reading-fallback.jpg`;
+const AUDITION_FALLBACK = `${import.meta.env.BASE_URL}images/book-audition-fallback.jpg`;
+const HERO_IMAGE = import.meta.env.BASE_URL !== "/"
+  ? HERO_FALLBACK
+  : "/manus-storage/public/async-images/GKrXHMQRJmWswneyObkiZi/image-1.webp";
+const AUDITION_IMAGE = import.meta.env.BASE_URL !== "/"
+  ? AUDITION_FALLBACK
+  : "/manus-storage/public/async-images/GKrXHMQRJmWswneyObkiZi/image-2.webp";
 const INTEREST_OPTIONS = [
   "People & connection",
   "Ideas becoming action",
@@ -188,7 +194,7 @@ function Landing({ go }: { go: (path: string) => void }) {
             <div className="hero-footnote"><span className="footnote-dot" /> Start anywhere. Skip anything. Change your mind whenever you like.</div>
           </div>
           <motion.div className="hero-visual" initial={reduceMotion ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .8, ease: "easeOut" }}>
-            <img src={HERO_IMAGE} alt="A quiet moment with a book in a sunlit independent bookstore" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = "/images/reading-fallback.jpg"; }} />
+            <img src={HERO_IMAGE} alt="A quiet moment with a book in a sunlit independent bookstore" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = HERO_FALLBACK; }} />
             <div className="hero-photo-caption"><span>01 / THE INVITATION</span><span>Follow the thread that is yours</span></div>
             <div className="hero-side-note">A small beginning<br /><em>is still a beginning.</em></div>
           </motion.div>
@@ -463,7 +469,7 @@ function Audition({ book, state, update, go }: { book: Book; state: DemoState; u
       <div className="discovery-topline"><SectionLabel number="04">Book Audition</SectionLabel><span className="demo-label"><span /> Original description · not a book excerpt</span></div>
       <div className="audition-heading"><div><span className="eyebrow">A QUIET FIRST IMPRESSION</span><h1>Spend a moment<br />with <em>{book.title}.</em></h1></div><div className="audition-tools"><button onClick={() => setFontScale((value) => value >= 1.2 ? .9 : +(value + .1).toFixed(1))} aria-label="Adjust text size">Aa <span>Text size</span></button><button onClick={() => setWarm((value) => !value)} aria-pressed={warm} aria-label="Toggle warm reading theme"><Moon size={15} /> <span>Warm page</span></button></div></div>
       <div className="audition-reading-surface" style={{ "--reader-scale": fontScale } as CSSProperties}>
-        <img src={AUDITION_IMAGE} alt="A book and tea on a sunlit reading table" className="audition-photo" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = "/images/book-audition-fallback.jpg"; }} />
+        <img src={AUDITION_IMAGE} alt="A book and tea on a sunlit reading table" className="audition-photo" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = AUDITION_FALLBACK; }} />
         <div className="audition-text"><span className="eyebrow">AN ORIGINAL ORIENTATION — NOT EXCERPTED TEXT</span><h2>{book.title}</h2><p className="audition-byline">A few thoughts on the kind of reading experience this book offers</p><div className="reader-rule" /><p>{book.description}</p><p>{book.experience}</p><p className="reader-note">This demo does not reproduce the book’s text. An authorized publisher preview can be added when available.</p><div className="reader-footer"><span>Take your time</span><span>01 / 01 · orientation</span></div></div>
       </div>
       <section className="reaction-section"><div className="reaction-heading"><div><span className="eyebrow">WHEN YOU’RE READY</span><h2>How did that experience feel?</h2><p>There’s no wrong reaction—even “not today” helps you find your way.</p></div><button className="icon-text-button" onClick={() => toast.info("Voice input is not connected yet. You can share your reaction below.")}><Mic size={15} /> Speak instead <span className="not-connected">demo</span></button></div><div className="reaction-options">{auditionReactions.map((option) => <button key={option} className={reaction === option ? "selected" : ""} onClick={() => choose(option)}>{reaction === option && <Check size={13} />}{option}</button>)}</div><label htmlFor="audition-note" className="field-label">Anything else you noticed? <span>optional</span></label><textarea id="audition-note" className="reflection-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="A word, a feeling, a question…" rows={3} /><div className="reaction-actions"><button className="text-link" onClick={() => go("/explore")}>Try another direction <ArrowRight size={14} /></button><button className="button-primary" onClick={() => { if (!state.savedBookIds.includes(book.id)) update({ savedBookIds: [...state.savedBookIds, book.id] }); if (note.trim()) update({ reflections: [{ id: crypto.randomUUID(), text: note.trim(), bookId: book.id, createdAt: new Date().toISOString() }, ...state.reflections] }); toast.success("The book is waiting in your library whenever you are."); go("/library"); }}>Keep this possibility <Bookmark size={15} /></button></div></section>
