@@ -1,0 +1,14 @@
+import { DEFAULT_SPEAKER, SARVAM_MODELS } from "../_sarvam";
+
+export async function GET(): Promise<Response> {
+  return Response.json(
+    {
+      configured: Boolean(process.env.SARVAM_API_KEY?.trim()),
+      models: SARVAM_MODELS,
+      defaultSpeaker: DEFAULT_SPEAKER,
+    },
+    {
+      headers: { "Cache-Control": "no-store" },
+    },
+  );
+}

@@ -850,3 +850,37 @@ h1 em, h2 em, p em { font-weight: 400; }
   .resolution-pillars h3 { margin: 8px 0 5px; font-size: 18px; }
   .resolution-pillars p { font-size: 9px; }
 }
+
+/* Sarvam AI voice pipeline (Saaras -> Sarvam 105B -> Bulbul) */
+.sarvam-panel { margin-top: 16px; padding: 13px 15px; border: 1px solid #d4dacb; background: #f2f4ec; }
+.sarvam-compact { margin-top: 14px; padding: 11px 13px; }
+.sarvam-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.sarvam-mic-button, .sarvam-ask-button, .sarvam-audio-button {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 33px; padding: 0 11px;
+  border: 1px solid #b9c5b2; background: var(--paper); color: var(--forest);
+  font-size: 10px; letter-spacing: .02em; transition: background .18s, border-color .18s, color .18s;
+}
+.sarvam-mic-button:hover:not(:disabled), .sarvam-ask-button:hover:not(:disabled), .sarvam-audio-button:hover:not(:disabled) {
+  background: #e7ede2; border-color: #8fa186;
+}
+.sarvam-mic-button.recording {
+  background: #9f4636; border-color: #9f4636; color: #fff;
+}
+.sarvam-badge { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: #687664; font-size: 9px; letter-spacing: .06em; text-transform: uppercase; }
+.sarvam-dot { width: 6px; height: 6px; border-radius: 50%; background: #5a825c; }
+.sarvam-status { margin: 9px 0 0; color: #5b6957; font-size: 10px; }
+.sarvam-error { margin: 9px 0 0; color: #9a3e2e; font-size: 10px; }
+.sarvam-pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; color: #6d7868; font-size: 9px; letter-spacing: .04em; }
+.sarvam-pipeline span { padding: 2px 6px; border: 1px solid #d2dacb; background: rgba(255,255,255,.55); }
+.sarvam-pipeline span.active { color: var(--forest); border-color: #a9b8a1; }
+.sarvam-pipeline i { font-style: normal; color: var(--amber); }
+.sarvam-pipeline.done { margin-top: 11px; padding-top: 8px; border-top: 1px solid #dde2d6; font-size: 8px; }
+.sarvam-response { margin-top: 12px; padding: 13px 14px; border-left: 2px solid var(--amber); background: var(--paper); }
+.sarvam-response-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sarvam-heard { margin: 8px 0 0; color: #6f7067; font-size: 10px; line-height: 1.5; }
+.sarvam-heard span { color: #8c897f; text-transform: uppercase; letter-spacing: .06em; font-size: 8px; margin-right: 4px; }
+.sarvam-reply { margin: 8px 0 0; color: var(--forest); font-family: var(--serif); font-size: 14px; line-height: 1.65; }
+@media (max-width: 700px) {
+  .sarvam-badge { margin-left: 0; width: 100%; }
+}
