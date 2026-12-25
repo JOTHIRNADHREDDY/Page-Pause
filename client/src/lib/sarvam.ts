@@ -525,3 +525,70 @@ export async function discoverBooksLiveClient(payload: {
   }
   return { query: data.query, books: data.books };
 }
+
+export type ClonedVoice = {
+  id: string;
+  name: string;
+  language_code?: string;
+};
+
+export async function listCustomVoicesClient(): Promise<ClonedVoice[]> {
+  try {
+    const res = await fetch("/api/sarvam/voices", { cache: "no-store" });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { ok?: boolean; data?: { voices?: ClonedVoice[] } };
+    return Array.isArray(data.data?.voices) ? data.data!.voices! : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function createCustomVoiceClient(payload: {
+  name: string;
+  languageCode: string;
+  audioBase64: string;
+  audioMimeType: string;
+}): Promise<{ voiceId: string; name: string }> {
+  const res = await fetch("/api/sarvam/voices", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "create", ...payload }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | { ok: true; voice_id?: string; id?: string; data?: { voice_id?: string; id?: string } }
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Could not create voice (HTTP ${res.status}).`,
+    );
+  }
+  const voiceId = data.voice_id ?? data.id ?? data.data?.voice_id ?? data.data?.id ?? "";
+  return { voiceId, name: payload.name };
+}
+
+export async function speakWithClonedVoiceClient(payload: {
+  voiceId: string;
+  text: string;
+  languageCode: string;
+}): Promise<{ audioBase64: string; audioMimeType: string; durationMs: number }> {
+  const res = await fetch("/api/sarvam/voices", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "clone", ...payload }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | { ok: true; audioBase64: string; audioMimeType: string; durationMs: number }
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Cloned voice playback failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}

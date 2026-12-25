@@ -38,10 +38,12 @@ flowchart LR
 | **Dictate** | `dictate-v1` | Book-aware voice dictation grounded with book titles & authors |
 | **Mayura / Sarvam Translate** | `mayura:v1`, `sarvam-translate:v1`, `/transliterate`, `/text-lid` | Translate, transliterate & auto-detect 11 Indian languages + English |
 | **Document AI** | `/doc-ai/v1/job/parse` | Upload PDF/photo reading notes straight into Reflection Studio |
+| **Content Studio (Voice Cloning)** | `/voices/create`, `/voices/clone` | Optional consented custom voice profile on `/you` |
+| **Cowork (Webhook Ready)** | `/api/sarvam/cowork-webhook` | Optional signed webhook receiver for scheduled reading-digest automations |
 
-Plus **live Open Library book search** (`/api/books/discover`) alongside 5 curated starter books and **gentle spaced-repetition recall** (`1 → 3 → 7 → 14 days`, saved in browser `localStorage`).
+Plus **live Open Library book search** (`/api/books/discover`), **live Reading Timer & weekly log** (`/journey`), **gentle spaced-repetition recall** (`1 → 3 → 7 → 14 days`), **editable reflections with book picker & auto-saved drafts**, and **fast text-before-TTS replies** (105B shows in ~1.6s while Bulbul streams in parallel).
 
-> **Not used (separate hosted workspaces):** Voice Agents (Samvaad), Content Studio & Cowork. All API keys stay server-side only.
+> **Not mocked:** Voice Agents (Samvaad) uses a separate dashboard-hosted embed widget (`VITE_SARVAM_AGENT_ID`). All API keys stay server-side only.
 
 ---
 

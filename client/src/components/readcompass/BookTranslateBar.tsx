@@ -7,18 +7,25 @@ import {
   languageCodeToLabel,
   speakWithBulbulClient,
   translateWithSarvamClient,
+  transliterateWithSarvamClient,
 } from "@/lib/sarvam";
 
 type BookTranslateBarProps = {
   title: string;
   text: string;
+  voiceId?: string;
 };
 
-export default function BookTranslateBar({ title, text }: BookTranslateBarProps) {
+export default function BookTranslateBar({ title, text, voiceId }: BookTranslateBarProps) {
   const [target, setTarget] = useState("te-IN");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<"translate" | "transliterate" | null>(null);
   const [speaking, setSpeaking] = useState(false);
-  const [translated, setTranslated] = useState<{ text: string; lang: string; model: string; durationMs: number } | null>(null);
+  const [translated, setTranslated] = useState<{
+    text: string;
+    lang: string;
+    model: string;
+    durationMs: number;
+  } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const stopAudio = () => {
@@ -32,28 +39,43 @@ export default function BookTranslateBar({ title, text }: BookTranslateBarProps)
 
   useEffect(() => () => stopAudio(), []);
 
-  const options = SARVAM_LANGUAGES.filter((l) => l.code !== "unknown" && l.code !== "en-IN");
+  const options = SARVAM_LANGUAGES.filter((l) => l.code !== "unknown");
 
-  const handleTranslate = async () => {
-    setLoading(true);
+  const handleConvert = async (mode: "translate" | "transliterate") => {
+    setLoading(mode);
     stopAudio();
     try {
-      const res = await translateWithSarvamClient({
-        text: `${title}. ${text}`,
-        sourceLanguageCode: "en-IN",
-        targetLanguageCode: target,
-        preferFormal: text.length > 400,
-      });
-      setTranslated({
-        text: res.translatedText,
-        lang: res.targetLanguageCode,
-        model: res.model,
-        durationMs: res.durationMs,
-      });
+      const input = `${title}. ${text}`;
+      if (mode === "transliterate") {
+        const res = await transliterateWithSarvamClient({
+          text: input,
+          sourceLanguageCode: "en-IN",
+          targetLanguageCode: target,
+        });
+        setTranslated({
+          text: res.transliteratedText,
+          lang: res.targetLanguageCode,
+          model: "transliterate",
+          durationMs: res.durationMs,
+        });
+      } else {
+        const res = await translateWithSarvamClient({
+          text: input,
+          sourceLanguageCode: "en-IN",
+          targetLanguageCode: target,
+          preferFormal: text.length > 400,
+        });
+        setTranslated({
+          text: res.translatedText,
+          lang: res.targetLanguageCode,
+          model: res.model,
+          durationMs: res.durationMs,
+        });
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not translate this book overview.");
+      toast.error(err instanceof Error ? err.message : "Could not process this book overview.");
     } finally {
-      setLoading(false);
+      setLoading(null);
     }
   };
 
@@ -68,6 +90,7 @@ export default function BookTranslateBar({ title, text }: BookTranslateBarProps)
       const res = await speakWithBulbulClient({
         text: translated.text,
         languageCode: translated.lang,
+        speaker: voiceId || undefined,
       });
       const audio = createAudioFromBase64(res.audioBase64, res.audioMimeType);
       audioRef.current = audio;
@@ -85,13 +108,30 @@ export default function BookTranslateBar({ title, text }: BookTranslateBarProps)
       <div className="sarvam-translate-bar">
         <Languages size={14} />
         <span className="book-translate-label">Read in your language</span>
-        <select aria-label="Choose translation language" value={target} onChange={(e) => setTarget(e.target.value)}>
+        <select
+          aria-label="Choose translation language"
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
+        >
           {options.map((lang) => (
             <option key={lang.code} value={lang.code}>{lang.label}</option>
           ))}
         </select>
-        <button type="button" className="sarvam-mini-button" onClick={() => void handleTranslate()} disabled={loading}>
-          {loading ? "Translating…" : "Translate"}
+        <button
+          type="button"
+          className="sarvam-mini-button"
+          onClick={() => void handleConvert("translate")}
+          disabled={Boolean(loading)}
+        >
+          {loading === "translate" ? "Translating…" : "Translate"}
+        </button>
+        <button
+          type="button"
+          className="sarvam-mini-button"
+          onClick={() => void handleConvert("transliterate")}
+          disabled={Boolean(loading)}
+        >
+          {loading === "transliterate" ? "Converting…" : "Transliterate"}
         </button>
       </div>
       {translated && (
@@ -101,7 +141,11 @@ export default function BookTranslateBar({ title, text }: BookTranslateBarProps)
               {translated.model.toUpperCase()} · {languageCodeToLabel(translated.lang).toUpperCase()} · {translated.durationMs}MS
             </span>
             <button type="button" className="sarvam-mini-button" onClick={() => void handleListen()}>
-              {speaking ? <><VolumeX size={12} /> Stop</> : <><Volume2 size={12} /> Listen (Bulbul)</>}
+              {speaking ? (
+                <><VolumeX size={12} /> Stop</>
+              ) : (
+                <><Volume2 size={12} /> Listen (Bulbul)</>
+              )}
             </button>
           </div>
           <p className="sarvam-reply">{translated.text}</p>

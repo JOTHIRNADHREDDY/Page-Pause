@@ -37,6 +37,7 @@ type SarvamVoicePanelProps = {
   useDictate?: boolean;
   dictateReference?: string;
   enablePrism?: boolean;
+  helperHint?: string;
   leadingAction?: React.ReactNode;
   trailingAction?: React.ReactNode;
 };
@@ -55,6 +56,7 @@ export default function SarvamVoicePanel({
   useDictate = false,
   dictateReference,
   enablePrism = false,
+  helperHint,
   leadingAction,
   trailingAction,
 }: SarvamVoicePanelProps) {
@@ -64,6 +66,7 @@ export default function SarvamVoicePanel({
   const [prism, setPrism] = useState<SarvamPrismResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
   const [translateTarget, setTranslateTarget] = useState("te-IN");
   const [translating, setTranslating] = useState(false);
   const [translated, setTranslated] = useState<{ text: string; lang: string; model: string } | null>(null);
@@ -75,6 +78,7 @@ export default function SarvamVoicePanel({
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const turnSeqRef = useRef(0);
 
   const cleanupStream = () => {
     if (timerRef.current !== null) {
@@ -97,6 +101,7 @@ export default function SarvamVoicePanel({
 
   useEffect(() => {
     return () => {
+      turnSeqRef.current += 1;
       cleanupStream();
       stopPlayback();
     };
@@ -126,9 +131,11 @@ export default function SarvamVoicePanel({
   };
 
   const processTurn = async (input: { audioBase64?: string; audioMimeType?: string; text?: string }) => {
+    const seq = ++turnSeqRef.current;
     setStatus("processing");
     setError(null);
     setTranslated(null);
+    setAudioLoading(false);
     stopPlayback();
     try {
       let textForLlm = input.text;
@@ -148,6 +155,7 @@ export default function SarvamVoicePanel({
             ? `A reader dictating a personal reflection about the book "${context.bookTitle}".`
             : "A reader dictating a personal reading reflection note.",
         });
+        if (seq !== turnSeqRef.current) return;
         textForLlm = dictated.text;
         nextAudioInput = {};
         localDictate = { model: dictated.model, durationMs: dictated.durationMs };
@@ -159,14 +167,16 @@ export default function SarvamVoicePanel({
         setDictateMeta(null);
       }
 
+      // Phase 1: Get text reply immediately (speak: false) so users don't wait 4-5s for TTS.
       const response = await runSarvamVoiceTurn({
         ...nextAudioInput,
         text: textForLlm,
         languageCode: languageLabelToCode(language),
-        speak: true,
+        speak: false,
         mode,
         context,
       });
+      if (seq !== turnSeqRef.current) return;
 
       if (localDictate && textForLlm) {
         response.transcript = textForLlm;
@@ -177,16 +187,40 @@ export default function SarvamVoicePanel({
       if (!useDictate && input.audioBase64 && response.transcript && onTranscript) {
         onTranscript(response.transcript, response.languageCode);
       }
-      if (response.languageCode === "te-IN") {
-        setTranslateTarget("en-IN");
-      } else {
-        setTranslateTarget("te-IN");
-      }
+      setTranslateTarget(response.languageCode === "te-IN" ? "en-IN" : "te-IN");
       maybeRunPrism(response.transcript || textForLlm || "");
-      if (response.audioBase64) {
-        void playAudio(response.audioBase64, response.audioMimeType || "audio/wav");
-      }
+
+      // Phase 2: Synthesize Bulbul voice in the background and update/auto-play when ready.
+      setAudioLoading(true);
+      void speakWithBulbulClient({
+        text: response.replyText,
+        languageCode: response.languageCode,
+      })
+        .then((tts) => {
+          if (seq !== turnSeqRef.current) return;
+          setResult((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  audioBase64: tts.audioBase64,
+                  audioMimeType: tts.audioMimeType,
+                  pipeline: {
+                    ...prev.pipeline,
+                    tts: { model: "bulbul:v3", ran: true, durationMs: tts.durationMs, error: null },
+                  },
+                }
+              : prev,
+          );
+          void playAudio(tts.audioBase64, tts.audioMimeType || "audio/wav");
+        })
+        .catch(() => {
+          // Non-fatal: reader already has the full text reply.
+        })
+        .finally(() => {
+          if (seq === turnSeqRef.current) setAudioLoading(false);
+        });
     } catch (err) {
+      if (seq !== turnSeqRef.current) return;
       const message = err instanceof Error ? err.message : "Could not reach Sarvam right now.";
       setError(message);
       setStatus("error");
@@ -268,11 +302,11 @@ export default function SarvamVoicePanel({
     void processTurn({ text: textDraft.trim() });
   };
 
-  const handleTranslateReply = async (mode: "translate" | "transliterate" = "translate") => {
+  const handleTranslateReply = async (convertMode: "translate" | "transliterate" = "translate") => {
     if (!result?.replyText || translating) return;
     setTranslating(true);
     try {
-      if (mode === "transliterate") {
+      if (convertMode === "transliterate") {
         const res = await transliterateWithSarvamClient({
           text: result.replyText,
           sourceLanguageCode: result.languageCode,
@@ -383,7 +417,7 @@ export default function SarvamVoicePanel({
           <i>→</i>
           <span className="active">Sarvam 105B · Reason</span>
           <i>→</i>
-          <span className="active">Bulbul · Voice</span>
+          <span>Bulbul · Voice (after reply)</span>
         </div>
       )}
 
@@ -399,7 +433,7 @@ export default function SarvamVoicePanel({
             <span className="eyebrow">
               SARVAM 105B · {languageCodeToLabel(result.languageCode).toUpperCase()}
             </span>
-            {result.audioBase64 && (
+            {result.audioBase64 ? (
               <button
                 type="button"
                 className="sarvam-audio-button"
@@ -419,7 +453,9 @@ export default function SarvamVoicePanel({
                   </>
                 )}
               </button>
-            )}
+            ) : audioLoading ? (
+              <span className="sarvam-audio-loading">Preparing voice…</span>
+            ) : null}
           </div>
 
           {(result.pipeline.stt.ran || dictateMeta) && result.transcript && (
@@ -429,6 +465,7 @@ export default function SarvamVoicePanel({
           )}
 
           <p className="sarvam-reply">{result.replyText}</p>
+          {helperHint && <p className="sarvam-helper-hint">{helperHint}</p>}
 
           {prism && (
             <div className="sarvam-prism-strip">
@@ -516,7 +553,9 @@ export default function SarvamVoicePanel({
             <span>
               {result.pipeline.tts.ran
                 ? `Bulbul ${result.pipeline.tts.durationMs}ms`
-                : "Bulbul skipped"}
+                : audioLoading
+                  ? "Bulbul…"
+                  : "Bulbul skipped"}
             </span>
           </div>
         </div>

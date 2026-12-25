@@ -2,13 +2,13 @@
 
 ## 1. Overview
 
-**Page & Pause** is a responsive client-side single-page application (SPA) built with **React 19**, **TypeScript**, **Vite 8**, **Tailwind CSS v4**, **Wouter**, **Framer Motion**, and **Lucide Icons**.
+**Page & Pause** is a responsive reading companion built with **React 19**, **TypeScript**, **Vite 8**, **Tailwind CSS v4**, **Wouter**, **Framer Motion**, and **Lucide Icons**, backed by lightweight **Vercel Node.js Serverless Functions** in `api/`.
 
-The MVP requires **no backend server or database**: all interactive state persists in browser `localStorage`, and future AI, book retrieval, and Sarvam speech integrations are isolated behind typed service contracts in [`client/src/lib/readcompass.ts`](client/src/lib/readcompass.ts).
+Reader progress, saved books, reading sessions, drafts, and reflections persist locally in browser `localStorage` (no account or login required), while all Sarvam AI and Open Library requests stay server-side so `SARVAM_API_KEY` never reaches the browser bundle.
 
 - **Production URL:** [https://page-pause.vercel.app](https://page-pause.vercel.app)
 - **Hackathon context:** Sarvam Year-End Hackathon · *Read More Books — Resolution 01*
-- **Design intent:** Independent bookstore editorial aesthetic with botanical-journal calm—prioritizing curiosity over popularity and reflection over streaks.
+- **Design intent:** Independent bookstore editorial aesthetic with botanical-journal calm — curiosity over popularity, reflection over streaks.
 
 ---
 
@@ -17,138 +17,62 @@ The MVP requires **no backend server or database**: all interactive state persis
 ```mermaid
 flowchart LR
     User["Reader (Browser)"] --> SPA["Page & Pause SPA\n(React 19 + Wouter)"]
-    SPA --> Views["Home.tsx Views\n(/, /discover, /portrait, /explore,\n/books/:id, /audition/:id,\n/library, /reflect, /you, /garden)"]
-    Views --> State["DemoState\n(readcompass.ts)"]
-    State <--> Storage["localStorage\n(readcompass-demo-v1)"]
-    Views --> Mock["mockServices\n(Local delays + static catalog)"]
-    Mock -. "Future swap via\nfutureServiceContracts" .-> FutureAPI["Planned Backend API\n(FastAPI + Sarvam STT/TTS + LLM)"]
-
-    subgraph Hosting["Static Hosting (Vercel / optional GH Pages)"]
-        CDN["dist/public\n(index.html, assets/, images/, api/platform/config.js)"]
-    end
-
-    CDN --> User
+    SPA <--> Local["localStorage\n(State, Drafts, Sessions, Recall)"]
+    SPA --> API["Vercel Serverless Functions\n(/api/sarvam/* & /api/books/discover)"]
+    API --> STT["Saaras v4 / Dictate v1\n(Speech → Text)"]
+    API --> Prism["Sarvam Prism\n(Decisions API)"]
+    API --> LLM["Sarvam 105B\n(Reasoning & Portrait)"]
+    API --> TF["Token Factory Open-Weight\n(GLM / Gemma / Qwen Recall & Search)"]
+    API --> TR["Mayura / Sarvam Translate\n(Translate, Transliterate, LID)"]
+    API --> DOC["Document AI\n(PDF / Photo Parsing)"]
+    API --> TTS["Bulbul v3\n(Natural Speech)"]
+    API --> VC["Content Studio Voices\n(Instant Voice Cloning)"]
+    API --> OL["Open Library Search API\n(Live Editions)"]
 ```
 
-### Active MVP vs. Inherited Template Scaffolding
+---
 
-The repository was initialized from a full-stack template (`React / Express / tRPC / Drizzle`), so the repo contains both the active client MVP and optional server scaffolding:
+## 3. Application Routes
 
-| Layer | Location | Status in MVP |
+| Route | View | Key Features |
 | --- | --- | --- |
-| **Client SPA** | `client/` | **Active** — deployed as static files from `dist/public` |
-| **State & Mock Services** | `client/src/lib/readcompass.ts` | **Active** — 5 illustrative books, adaptive prompt logic, `localStorage` persistence |
-| **Static Public Config** | `vite.config.ts` → `dist/public/api/platform/config.js` | **Active** — emits empty runtime config safely with no secrets |
-| **Express / tRPC / Drizzle** | `server/`, `shared/`, `drizzle/` | **Inherited / Unused** — preserved for optional future full-stack work |
+| `/` | `Landing` or `SanctuaryHome` | Editorial landing before onboarding; reading sanctuary afterward with gentle daily nudge & current book |
+| `/discover` | `Discovery` | 5-question curiosity conversation, Saaras voice, Sarvam Prism shelf/tone check, Sarvam 105B replies |
+| `/portrait` | `Portrait` | Sarvam 105B + `/text-lid` generated Reading Portrait, editable threads, retake discovery |
+| `/explore` | `Explore` | Live Token Factory + Open Library search, curated shelves, side-by-side compare, clear results |
+| `/books/:id` | `BookDetail` | Honest fit/caveat notes, Style & Pace, Set as reading, Translate/Transliterate + Bulbul read-aloud |
+| `/audition/:id` | `Audition` | Original orientation, text size & warm-page controls, Translate bar, Saaras + Prism reaction capture |
+| `/library` | `Library` | Saved books (curated + live Open Library), set as currently reading, remove |
+| `/reflect` | `ReflectionStudio` | Book picker, auto-saved draft, char count, Dictate, Document AI, Pause with AI, edit/delete notes, Token Factory Active Recall quiz & spaced-repetition banner |
+| `/journey` | `Journey` | Live `ReadingTimer`, weekly bars, adjustable gentle daily goal (`5–60 min`), recent sessions |
+| `/you` | `YouPage` | Reading portrait summary, timer shortcut, gentle reminders & warm-page toggles, Content Studio Instant Voice Cloning |
+| `/garden` | `KnowledgeGarden` | Clickable curiosity branches linking to book exploration and reflections |
 
 ---
 
-## 3. Application Routes & User Flow
+## 4. Serverless API Surface
 
-Routing is handled by Wouter wrapped with `<WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>` in [`client/src/App.tsx`](client/src/App.tsx), allowing seamless operation on both root paths (`/`) and subpaths (`/Page-Pause/`).
-
-```mermaid
-flowchart TD
-    Landing["/ (Landing Invitation)\nwhen !profileComplete"] --> Discover["/discover\n(Curiosity Questions)"]
-    Discover --> Portrait["/portrait\n(Editable Reading Portrait)"]
-    Portrait --> Explore["/explore\n(Personal Bookshop Shelves)"]
-    Explore --> Detail["/books/:id\n(Book Details & Caveats)"]
-    Detail --> Audition["/audition/:id\n(Book Audition & Reaction)"]
-    Audition --> Library["/library\n(Saved Books)"]
-    Explore --> Sanctuary["/ (Sanctuary Home)\nwhen profileComplete"]
-    Library --> Reflect["/reflect\n(Reflection Studio)"]
-    Sanctuary --> You["/you\n(Reading Journey)"]
-    You --> Garden["/garden\n(Knowledge Garden)"]
-```
-
-| Route | Component View | Notes |
+| Endpoint | Sarvam Product / External API | Purpose |
 | --- | --- | --- |
-| `/` | `Landing` or `SanctuaryHome` | Switches automatically once `state.profileComplete` is `true` |
-| `/discover` | `Discovery` or `Explore` | One-question-at-a-time onboarding before profile completion; shows bookshop afterward |
-| `/portrait` | `Portrait` | Editable interest tags and reading portrait note (falls back to `Discovery` if incomplete) |
-| `/explore` | `Explore` | Shelves organized by personal questions rather than popularity |
-| `/books/:id` | `BookDetail` | Resonance explanation, experience, complexity, form, and candid caveat |
-| `/audition/:id` | `Audition` | Original descriptive orientation, text size & warm-page controls, reaction capture |
-| `/library` | `Library` | Saved books and quick access to reading/reflection |
-| `/reflect` | `ReflectionStudio` | Create, edit, and delete reflections stored locally |
-| `/you` | `YouPage` | Reading sessions, daily gentle goal, reminder toggle, and reset options |
-| `/garden` | `KnowledgeGarden` | Lightweight view of curiosity threads and saved reflections |
-| `/404` | `NotFound` | Explicit 404 page; all other routes fall through to `Home` |
+| `GET /api/sarvam/health` | Status | Returns configured flag & live model IDs (no secrets) |
+| `POST /api/sarvam/voice-turn` | Saaras + Sarvam 105B + Bulbul | Full voice/text turn; UI sends `speak: false` first for fast text, then fetches TTS in parallel |
+| `POST /api/sarvam/speak` | Bulbul v3 | Text → natural WAV audio across 11 languages |
+| `POST /api/sarvam/prism` | Sarvam Prism | Calibrated shelf choice, tone score, and gentle-start probability |
+| `POST /api/sarvam/portrait` | `/text-lid` + Sarvam 105B | Generates structured, editable Reading Portrait |
+| `POST /api/sarvam/recall` | Token Factory (`glm5.3-flash`, `gemma4`, `qwen38-27b`) | Generates note-grounded active-recall questions & real-life prompt |
+| `POST /api/sarvam/translate` | Mayura / Sarvam Translate / Transliterate / LID | Translate, transliterate, or detect language |
+| `POST /api/sarvam/dictate` | Dictate v1 | Context-aware voice dictation grounded with book titles/authors |
+| `POST/GET /api/sarvam/document` | Document AI | Asynchronous PDF/photo upload & parsed text extraction |
+| `GET/POST /api/sarvam/voices` | Content Studio (Voice Cloning) | List/create consented custom voice & synthesize cloned speech |
+| `GET/POST /api/sarvam/cowork-webhook` | Cowork (optional webhook) | Signed webhook receiver for scheduled Cowork reading-digest workflows |
+| `POST /api/books/discover` | Token Factory + Open Library | Derives focused query and returns live verified Open Library editions |
 
-The canonical route list is mirrored in [`client/public/manus-routes.json`](client/public/manus-routes.json).
-
----
-
-## 4. State Model & Persistence
-
-All user progress is stored client-side under `STORAGE_KEY = "readcompass-demo-v1"` in [`client/src/lib/readcompass.ts`](client/src/lib/readcompass.ts):
-
-```ts
-type DemoState = {
-  answers: { question: string; answer: string }[];
-  profileComplete: boolean;
-  interestTags: string[];
-  portraitNote: string;
-  savedBookIds: string[];
-  currentBookId: string;
-  readingProgress: number;
-  dailyGoalMinutes: number;
-  dailyMinutes: number;
-  dayKey: string;            // Resets dailyMinutes automatically on a new calendar day (en-CA)
-  sessions: ReadingSession[];
-  reflections: Reflection[];
-  feedback: Record<string, string>;
-  remindersEnabled: boolean;
-  warmMode: boolean;
-};
-```
-
-- **Graceful degradation:** `loadDemoState()` merges persisted values with `createInitialState()` defaults and handles missing or corrupted storage safely; `saveDemoState()` catches storage errors so the UI remains usable in restricted browsing contexts.
-- **Daily rhythm without pressure:** `dayKey` resets `dailyMinutes` to `0` each day without punitive streak penalties.
-- **No fabricated content:** Book records are clearly labeled illustrative demo entries (`5` books), and Book Audition displays original descriptive text rather than copyrighted excerpts.
+*(Note: Voice Agents / Samvaad is a separate dashboard-hosted widget via `@sarvam/voice-agents-embed` and `VITE_SARVAM_AGENT_ID`; it is intentionally not mocked.)*
 
 ---
 
-## 5. Future Service Contracts
+## 5. Performance & Security
 
-`mockServices` currently provides brief local delays (`acknowledgeDiscoveryTurn`, `getBookShelf`) and reports `voiceAvailability: "not-connected"`. When a backend is connected (e.g., FastAPI + Sarvam STT/TTS + LLM), `futureServiceContracts` defines the intended integration boundary:
-
-| Capability | Method | Planned Path |
-| --- | --- | --- |
-| Discovery turns | `POST` | `/api/discovery/turns` |
-| Reading profile generation | `POST` | `/api/reading-profile` |
-| Personalized book shelves | `GET` | `/api/books/collections` |
-| Audition feedback | `POST` | `/api/auditions/feedback` |
-| Library sync | `GET` | `/api/library` |
-| Reading sessions | `POST` | `/api/reading-sessions` |
-| Reflections CRUD | `POST` | `/api/reflections` |
-| Speech-to-Text (Sarvam) | `POST` | `/api/speech/transcriptions` |
-| Text-to-Speech (Sarvam) | `POST` | `/api/speech/synthesis` |
-| Language model responses | `POST` | `/api/assistant/responses` |
-
-No API keys or secrets are bundled into the frontend.
-
----
-
-## 6. Design System
-
-- **Aesthetic:** Independent bookstore editorial with subtle botanical-journal details.
-- **Core principles:** Personal discovery before book lists; one calm decision at a time; editorial clarity over dashboard density; progress without pressure.
-- **Color palette:**
-  - Warm ivory `#F7F4ED` (primary reading surface)
-  - Natural parchment `#E9E2D5` (subtle panels and rules)
-  - Deep forest green `#233D32` (signature brand color)
-  - Soft sage `#B9C8AD` (curiosity and botanical accents)
-  - Muted amber `#C58B52` (warm pause marks and highlights)
-  - Soft charcoal `#252525` (body ink)
-- **Typography:** **Playfair Display** for editorial headings and **DM Sans** for UI/body text (loaded in [`client/index.html`](client/index.html)).
-- **Accessibility & motion:** Semantic controls, keyboard focus states, warm reading mode, text scaling in Book Audition, and `prefers-reduced-motion` honored throughout Framer Motion transitions.
-
----
-
-## 7. Build, Assets & Deployment
-
-- **Vite base path:** [`vite.config.ts`](vite.config.ts) sets `base: process.env.VITE_BASE_PATH || "/"` so assets, `%BASE_URL%api/platform/config.js`, and Wouter routing work on both root domains (Vercel) and subpaths (GitHub Pages).
-- **Editorial images:** [`client/src/pages/Home.tsx`](client/src/pages/Home.tsx) serves bundled images from `client/public/images/` (`reading-fallback.jpg`, `book-audition-fallback.jpg`) whenever `VITE_USE_LOCAL_IMAGES === "true"` or `import.meta.env.BASE_URL !== "/"`, preventing 404 requests to platform-only `/manus-storage/` paths.
-- **Vercel (`vercel.json`):** Runs `VITE_USE_LOCAL_IMAGES=true pnpm build:static`, publishes `dist/public`, and rewrites non-asset paths (`/((?!assets/|images/|api/).*)`) to `/index.html` for client-side routing. Every push to `main` auto-deploys to [https://page-pause.vercel.app](https://page-pause.vercel.app).
-- **GitHub Pages (optional):** [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) builds with `VITE_BASE_PATH=/Page-Pause/` and copies `index.html` to `404.html` for SPA deep-link support.
+- **Fast perceived latency:** `SarvamVoicePanel` fetches the **Sarvam 105B** text reply first (`speak: false`, ~1.6s) and requests **Bulbul** audio asynchronously (~4s) so readers see replies immediately.
+- **No secrets in browser bundles:** `SARVAM_API_KEY` and optional `SARVAM_COWORK_WEBHOOK_SECRET` stay strictly inside Vercel Serverless Functions and local `.env` (gitignored).
+- **Explicit honesty:** No fabricated book quotes or unauthorized excerpts; curated vs. Open Library editions are clearly labeled; voice cloning requires explicit consent checkbox before recording.

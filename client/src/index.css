@@ -577,7 +577,8 @@ h1 em, h2 em, p em { font-weight: 400; }
 .knowledge-root b, .knowledge-branch b { color: var(--forest); font-family: var(--serif); font-size: 13px; font-weight: 400; }
 .knowledge-root small, .knowledge-branch small { max-width: 145px; margin-top: 3px; color: #838176; font-size: 8px; line-height: 1.45; }
 .knowledge-branches { position: absolute; inset: 24px 28px; pointer-events: none; }
-.knowledge-branch { position: absolute; width: 170px; min-height: 73px; padding: 10px 11px 9px 39px; background: #f8f7f1; border: 1px solid #d8ded1; display: flex; flex-direction: column; justify-content: center; }
+.knowledge-branch { position: absolute; width: 170px; min-height: 73px; padding: 10px 11px 9px 39px; background: #f8f7f1; border: 1px solid #d8ded1; border-radius: 6px; display: flex; flex-direction: column; justify-content: center; text-align: left; pointer-events: auto; cursor: pointer; transition: border-color .18s, transform .18s, background .18s; }
+.knowledge-branch:hover { border-color: #93a688; background: #f1f4ec; transform: translateY(-1px); }
 .knowledge-branch .branch-dot { position: absolute; left: 10px; top: 50%; width: 22px; height: 22px; display: grid; place-items: center; transform: translateY(-50%); border-radius: 50%; background: #e5ebe0; color: #72856a; }
 .knowledge-branch.branch-0 { left: 7%; top: 8%; }
 .knowledge-branch.branch-1 { right: 5%; top: 17%; }
@@ -985,4 +986,38 @@ h1 em, h2 em, p em { font-weight: 400; }
   .recall-due-actions { width: 100%; }
   .recall-due-actions button { flex: 1; justify-content: center; }
   .reflection-entry-body { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Additional UX polish: Journey links, Reflection editing/picker, Voice Studio & faster AI hints */
+.portrait-bottom-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.editor-topline-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.reflection-char-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 0 15px 10px; color: #969389; font-size: 9px;
+}
+.reflection-entry-tools { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
+.reflection-edit-box textarea {
+  width: 100%; padding: 9px 11px; border: 1px solid #cfd5c8; border-radius: 6px; background: var(--paper);
+}
+.sarvam-helper-hint { margin: 8px 0 0; color: #717c6d; font-size: 9.5px; font-style: italic; }
+.sarvam-audio-loading { color: #6e7b6a; font-size: 9.5px; font-style: italic; }
+.you-timer-link { margin-top: 16px; }
+.voice-studio-card {
+  margin-top: 22px; padding: 18px 20px;
+  border: 1px solid #d4dccb; border-radius: 8px; background: #f2f5ee;
+}
+.voice-studio-card h3 { margin: 6px 0 4px; font-size: 20px; }
+.voice-studio-card p { margin: 0; color: #667062; font-size: 11px; }
+.voice-studio-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px;
+}
+.voice-studio-row input[type="text"], .voice-studio-row select {
+  height: 34px; padding: 0 10px; border: 1px solid #c9d2c1; border-radius: 6px;
+  background: var(--paper); color: var(--forest); font-size: 10.5px;
+}
+.voice-consent { display: inline-flex; align-items: center; gap: 6px; color: #566053; font-size: 10px; cursor: pointer; }
+@media (max-width: 700px) {
+  .editor-topline { flex-direction: column; align-items: flex-start; }
+  .reflection-entry-tools { flex-direction: row; grid-column: 2; grid-row: 1; }
+  .voice-studio-row { flex-direction: column; align-items: stretch; }
 }

@@ -1,40 +1,23 @@
 # Page & Pause — Product Requirements
 
 ## Product intent
-The product is named **Page & Pause**; use this exact brand consistently in the wordmark and document metadata.
-Page & Pause helps people discover their own curiosity and reading preferences rather than follow popularity or someone else's recommendations. The experience should feel like a quiet independent bookstore, personal journal, and thoughtful companion—not a generic AI assistant, productivity tracker, or recommendation dashboard.
+The product is named **Page & Pause**. It helps people discover their own curiosity and reading preferences rather than follow popularity or someone else's recommendations. The experience feels like a quiet independent bookstore, personal journal, and thoughtful companion — not a productivity tracker or recommendation dashboard.
 
 ## Hackathon context
-This is an entry for the Sarvam Year-End Hackathon, **Read More Books — Resolution 01**: build something that helps people read more and remember it. The landing page should explicitly connect curiosity-led discovery and gentle reading rhythms to reflection and retention, without turning the challenge into pressure or a productivity contest.
-
-## Emotional and visual direction
-- Encourage curiosity, comfort, self-discovery, confidence, and joyful reading without judgement or pressure.
-- Prioritize curiosity over popularity, exploration over recommendation, enjoyment over obligation, and independence over dependence.
-- Use the provided palette: warm ivory `#F7F4ED`, deep forest green `#233D32`, soft sage `#B9C8AD`, muted amber `#C58B52`, soft charcoal `#252525`, natural parchment `#E9E2D5`.
-- Use expressive editorial serif headings and readable sans-serif interface text; generous whitespace, paper-like surfaces, botanical details, restrained motion, and responsive accessible controls.
-- Avoid excessive cards, gradients, shadows, gamification, arbitrary compatibility percentages, and fabricated book excerpts.
+Entry for the **Sarvam Year-End Hackathon — Read More Books (Resolution 01)**: build something that helps people read more and remember it.
 
 ## Core journeys
-1. Landing invitation explains the philosophy, visibly identifies the hackathon and Resolution 01, shows how the experience helps people read more and remember what matters, and offers a no-registration discovery entry.
-2. Discovery is one thoughtful question at a time, starts with life and curiosity, supports natural text, optional suggestions, language choice, skip/edit/previous controls, and voice-ready UI. The current interactions must clearly identify AI and speech as mock/not connected.
-3. Reading portrait reveals evolving interests and suggested ways of reading; each insight explains its connection to user answers and can be edited.
-4. Personalized shelves let users explore books by personal questions, interests, and aspirations rather than popularity. Detail views explain resonance, experience, complexity, format, possible mismatch, and authorized preview availability without fake excerpts or unsupported metadata.
-5. Book Audition allows preview-like interaction only with clearly labeled original summaries when no authorized excerpt is available, permits comparing multiple selections, and captures reflective feedback without treating rejection as failure.
-6. Library, home, and reading journey support saved books, gentle reading sessions/timer/goals, recent discoveries, and browser-persistent demo state without guilt-inducing streaks.
-7. Reflection Studio allows writing and saving private-feeling reflections, uses thoughtful prompts, and presents mock AI follow-up as mock; users can edit/delete their reflections.
-8. Optional Knowledge Garden provides a lightweight view of interests and saved reflections, not a complex graph database.
+1. **Landing invitation (`/`)** — Explains curiosity-first reading and links to no-sign-in discovery.
+2. **Adaptive discovery (`/discover`)** — One question at a time with free text, starter chips, skip/edit controls, language selector, Saaras voice input, Sarvam Prism shelf/tone signal, and fast Sarvam 105B replies (text first, Bulbul voice second). Returning users can retake discovery at any time.
+3. **Reading Portrait (`/portrait`)** — Editable portrait shaped by `/text-lid` + Sarvam 105B (title, note, tags, reading style, first step, and Open Library search queries).
+4. **Personal Bookshop (`/explore`)** — Curated starter shelves plus live Token Factory + Open Library search, clear-results control, and side-by-side comparison.
+5. **Book Detail & Audition (`/books/:id`, `/audition/:id`)** — Honest resonance/caveat notes, Style & Pace, "Set as reading", Translate/Transliterate + Bulbul read-aloud, text size & warm page toggles, reaction capture with Prism, and unsaved-note confirmation on exit.
+6. **Library, Reading Timer & Journey (`/library`, `/journey`, `/you`)** — Saved books (curated + Open Library), live reading timer, weekly bars, adjustable gentle goal (5–60 min), gentle in-app reminders toggle, warm reading page, and optional Content Studio Instant Voice Cloning with explicit consent.
+7. **Reflection Studio (`/reflect`)** — Book picker, local draft auto-save, character counter, Dictate (book-aware STT), Document AI (PDF/photo note parsing), Pause with AI, edit/delete notes, Token Factory open-weight Active Recall quizzes (GLM 5.3 Flash / Gemma 4 31B / Qwen 3.8 27B), and `1 → 3 → 7 → 14 day` gentle spaced repetition.
+8. **Knowledge Garden (`/garden`)** — Clickable lightweight curiosity map connecting interests to exploration and reflections.
 
-## Functional acceptance
-- A coherent responsive application navigable between Home, Discover, Library, Reflect, and You.
-- Discovery-to-portrait-to-book exploration-to-audition-to-library/reflection flow is available without sign-in.
-- Core demo state persists in browser storage; reset/empty/loading/error/success states are intelligible where applicable.
-- Text interactions work locally with a mock service abstraction; no successful live AI, book retrieval, or voice API is claimed.
-- Voice UI is microphone-permission-aware and clearly labeled as not integrated until Sarvam backend support exists.
-- Reading session/timer, book saving/comparison, portrait editing, and reflection management are functional.
-- Use keyboard-accessible semantic controls, visible focus states, sufficient contrast, reduced-motion support, and touch-friendly mobile navigation.
-
-## Scope and constraints
-- Frontend MVP built on the initialized React/TypeScript/Tailwind project and existing routing/dependencies.
-- API service abstraction is prepared for future FastAPI/Sarvam integration; no credentials in the frontend and no backend service is currently enabled.
-- Sample books are illustrative demo content with honest metadata and no fabricated quotations or unauthorized full excerpts.
-- Do not require account creation to start exploring; do not make purchase/rating/bestseller metrics the central interaction.
+## Technical & honesty constraints
+- All Sarvam API keys stay server-side in Vercel Serverless Functions (`api/`).
+- No fabricated quotes or unauthorized book excerpts; Open Library metadata is clearly distinguished from curated notes.
+- Separate dashboard-hosted Sarvam products (Samvaad Voice Agents, Cowork) are documented honestly as optional hooks rather than mocked.
+- Browser `localStorage` persists state without requiring login or account creation.

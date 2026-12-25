@@ -8,9 +8,10 @@ import {
   Bookmark,
   Check,
   CheckCircle2,
-  ChevronDown,
   Compass,
+  ExternalLink,
   Feather,
+  FileUp,
   Flower2,
   Home as HomeIcon,
   Leaf,
@@ -21,15 +22,18 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Search,
   Send,
   Sparkles,
   Sprout,
   Timer,
   Trash2,
+  Volume2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
 import BookCover from "@/components/readcompass/BookCover";
@@ -38,14 +42,19 @@ import SarvamVoicePanel from "@/components/readcompass/SarvamVoicePanel";
 import {
   SARVAM_LANGUAGES,
   TOKEN_FACTORY_MODEL_OPTIONS,
+  blobToWav16k,
+  createAudioFromBase64,
+  createCustomVoiceClient,
   discoverBooksLiveClient,
   generatePortraitClient,
   generateRecallClient,
   languageCodeToLabel,
+  listCustomVoicesClient,
   parseDocumentNoteWithSarvam,
+  speakWithClonedVoiceClient,
   summarizeCatalog,
+  type ClonedVoice,
 } from "@/lib/sarvam";
-import { ExternalLink, FileUp, RefreshCw, Search } from "lucide-react";
 import {
   auditionReactions,
   bookById,
@@ -128,7 +137,8 @@ function Header({
   ];
   const activeFor = (path: string) => {
     if (path === "/") return location === "/";
-    if (path === "/explore") return ["/explore", "/discover", "/portrait", "/garden"].includes(location) || location.startsWith("/books/") || location.startsWith("/audition/");
+    if (path === "/explore") return ["/explore", "/discover", "/portrait"].includes(location) || location.startsWith("/books/") || location.startsWith("/audition/");
+    if (path === "/you") return ["/you", "/journey", "/garden"].includes(location);
     return location === path;
   };
   return (
@@ -168,7 +178,7 @@ function MobileNav({ location, go }: { location: string; go: (path: string) => v
     { label: "Reflect", path: "/reflect", icon: Feather },
     { label: "You", path: "/you", icon: Sprout },
   ];
-  const activeFor = (path: string) => path === "/" ? location === "/" : path === "/explore" ? ["/explore", "/discover", "/portrait", "/garden"].includes(location) || location.startsWith("/books/") || location.startsWith("/audition/") : path === location;
+  const activeFor = (path: string) => path === "/" ? location === "/" : path === "/explore" ? ["/explore", "/discover", "/portrait"].includes(location) || location.startsWith("/books/") || location.startsWith("/audition/") : path === "/you" ? ["/you", "/journey", "/garden"].includes(location) : path === location;
   return (
     <nav className="mobile-nav" aria-label="Mobile navigation">
       {items.map(({ label, path, icon: Icon }) => (
@@ -363,6 +373,7 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
               voiceLabel="Speak"
               askLabel="Ask AI"
               enablePrism
+              helperHint="This reply is for curiosity — press Continue above when you want to save your answer."
               compact
             />
           </form>
@@ -463,7 +474,7 @@ function Portrait({ state, update, go }: { state: DemoState; update: (partial: P
           <div className="portrait-observations"><div><span>HOW YOU MIGHT LIKE TO READ</span><p>{state.readingStyle || "Start with a story or a vivid example; leave room to pause and follow a thought."}</p></div><div><span>A GENTLE FIRST STEP</span><p>{state.firstStep || "Try a short chapter, essay, or a few pages at a time. No pace to keep up with."}</p></div></div>
         </div>
       </div>
-      <div className="portrait-bottom"><p>This portrait is a living sketch, not a personality test. Keep what feels true; change what doesn’t.</p><button className="button-primary" onClick={() => go("/explore")}>See what might meet you here <ArrowRight size={16} /></button></div>
+      <div className="portrait-bottom"><p>This portrait is a living sketch, not a personality test. Keep what feels true; change what doesn’t.</p><div className="portrait-bottom-actions"><button className="button-dark-outline" onClick={() => { update({ answers: [], profileComplete: false, portraitGeneratedByAI: false }); go("/discover"); }}>Retake discovery</button><button className="button-primary" onClick={() => go("/explore")}>See what might meet you here <ArrowRight size={16} /></button></div></div>
       {editing && <div className="modal-backdrop" role="presentation" onClick={() => setEditing(false)}><section className="profile-modal" role="dialog" aria-modal="true" aria-labelledby="edit-portrait-title" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setEditing(false)} aria-label="Close"><X size={18} /></button><span className="eyebrow">YOUR READING PORTRAIT</span><h2 id="edit-portrait-title">Keep what feels like you.</h2><p className="modal-copy">These are possibilities, not boxes. Choose the threads you want to follow.</p><div className="interest-options">{INTEREST_OPTIONS.map((tag) => <button key={tag} className={state.interestTags.includes(tag) ? "selected" : ""} onClick={() => toggleInterest(tag)}><span>{state.interestTags.includes(tag) ? <Check size={12} /> : <Plus size={12} />}</span>{tag}</button>)}</div><label className="field-label" htmlFor="portrait-note">A note to yourself</label><textarea id="portrait-note" className="modal-textarea" value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={240} /><div className="modal-actions"><button className="text-link" onClick={() => setEditing(false)}>Cancel</button><button className="button-primary" onClick={() => { update({ portraitNote: note.trim() || createInitialState().portraitNote }); setEditing(false); toast.success("Your portrait has been refined."); }}>Save my changes <Check size={15} /></button></div></section></div>}
     </main>
   );
@@ -535,7 +546,7 @@ function Explore({ state, update, go }: ExploreProps) {
         <section className="shelf-section">
           <div className="shelf-heading">
             <div><span className="shelf-index">LIVE · OPEN LIBRARY</span><h2>{liveLabel ? `Matched to “${liveLabel}”` : "Found for your curiosity"}</h2><p>Real editions fetched from Open Library based on your reading threads.</p></div>
-            <span className="shelf-flourish"><Search size={16} /></span>
+            <button type="button" className="text-link" onClick={() => { update({ discoveredBooks: [] }); setLiveLabel(""); setSearchQuery(""); }}>Clear results <X size={13} /></button>
           </div>
           <div className="book-row">
             {state.discoveredBooks.map((book) => (
@@ -566,10 +577,11 @@ function BookCard({ book, saved, compared, onOpen, onSave, onCompare }: { book: 
 
 function BookDetail({ book, state, update, go }: { book: Book; state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
   const saved = state.savedBookIds.includes(book.id);
+  const isCurrent = state.currentBookId === book.id;
   return (
     <main className="book-detail-page page-frame">
       <button className="back-link" onClick={() => go("/explore")}><ArrowLeft size={15} /> Back to the bookshop</button>
-      <div className="detail-layout"><div className="detail-cover-wrap"><BookCover book={book} className="detail-cover" /><span className="cover-caption">A possibility to explore</span></div><div className="detail-copy"><span className="eyebrow">{book.shelf}</span><h1>{book.title}</h1><p className="detail-author">by {book.author} <span>·</span> {book.year}</p><p className="detail-intro">{book.description}</p><div className="metadata-line"><span>{book.form}</span><span>{book.complexity.split(";")[0]}</span></div><div className="detail-main-actions"><button className="button-primary" onClick={() => go(`/audition/${book.id}`)}>Try a Book Audition <ArrowRight size={16} /></button><button className={`save-detail ${saved ? "saved" : ""}`} onClick={() => update({ savedBookIds: saved ? state.savedBookIds.filter((id) => id !== book.id) : [...state.savedBookIds, book.id] })}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}{saved ? "In your library" : "Save for later"}</button>{book.openLibraryUrl && <a className="text-link" href={book.openLibraryUrl} target="_blank" rel="noreferrer">Open Library <ExternalLink size={13} /></a>}</div><BookTranslateBar title={book.title} text={`${book.description} ${book.resonates}`} /><span className="metadata-honesty">Details are demo editorial notes. An authorized publisher preview is not connected here.</span></div></div>
+      <div className="detail-layout"><div className="detail-cover-wrap"><BookCover book={book} className="detail-cover" /><span className="cover-caption">{isCurrent ? "Currently reading" : "A possibility to explore"}</span></div><div className="detail-copy"><span className="eyebrow">{book.shelf}</span><h1>{book.title}</h1><p className="detail-author">by {book.author} <span>·</span> {book.year}</p><p className="detail-intro">{book.description}</p><div className="metadata-line"><span>{book.form}</span><span>{book.complexity.split(";")[0]}</span></div><div className="detail-main-actions"><button className="button-primary" onClick={() => go(`/audition/${book.id}`)}>Try a Book Audition <ArrowRight size={16} /></button><button className={`save-detail ${saved ? "saved" : ""}`} onClick={() => update({ savedBookIds: saved ? state.savedBookIds.filter((id) => id !== book.id) : [...state.savedBookIds, book.id] })}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}{saved ? "In your library" : "Save for later"}</button><button className="text-link" onClick={() => { update({ currentBookId: book.id, savedBookIds: saved ? state.savedBookIds : [...state.savedBookIds, book.id] }); toast.success(`Now reading “${book.title}”.`); }}>{isCurrent ? "Currently reading" : "Set as reading"}</button>{book.openLibraryUrl && <a className="text-link" href={book.openLibraryUrl} target="_blank" rel="noreferrer">Open Library <ExternalLink size={13} /></a>}</div><BookTranslateBar title={book.title} text={`${book.description} ${book.resonates}`} /><span className="metadata-honesty">{book.source === "openlibrary" ? "Edition metadata fetched live from Open Library. Check the listing for authorized previews." : "Curated editorial note. No unauthorized book excerpt is reproduced here."}</span></div></div>
       <div className="detail-reading-notes"><section><span className="eyebrow">WHY THIS MIGHT SPEAK TO YOU</span><p>{book.resonates}</p></section><section><span className="eyebrow">WHAT READING IT FEELS LIKE</span><p>{book.experience}</p></section><section><span className="eyebrow">A THOUGHTFUL CAVEAT</span><p>{book.caveat}</p></section><section><span className="eyebrow">STYLE &amp; PACE</span><p>{book.complexity}</p><p className="detail-meta-inline">{book.form}</p></section><section className="detail-question"><span className="eyebrow">A QUESTION WORTH KEEPING</span><p>“{book.question}”</p><button className="text-link" onClick={() => go("/reflect")}>Carry this to Reflection Studio <ArrowRight size={14} /></button></section></div>
     </main>
   );
@@ -592,23 +604,24 @@ function Audition({ book, state, update, go }: { book: Book; state: DemoState; u
       <div className="audition-heading"><div><span className="eyebrow">A QUIET FIRST IMPRESSION</span><h1>Spend a moment<br />with <em>{book.title}.</em></h1></div><div className="audition-tools"><button onClick={() => setFontScale((value) => value >= 1.2 ? .9 : +(value + .1).toFixed(1))} aria-label="Adjust text size">Aa <span>Text size</span></button><button onClick={() => setWarm((value) => !value)} aria-pressed={warm} aria-label="Toggle warm reading theme"><Moon size={15} /> <span>Warm page</span></button></div></div>
       <div className="audition-reading-surface" style={{ "--reader-scale": fontScale } as CSSProperties}>
         <img src={AUDITION_IMAGE} alt="A book and tea on a sunlit reading table" className="audition-photo" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = AUDITION_FALLBACK; }} />
-        <div className="audition-text"><span className="eyebrow">AN ORIGINAL ORIENTATION — NOT EXCERPTED TEXT</span><h2>{book.title}</h2><p className="audition-byline">A few thoughts on the kind of reading experience this book offers</p><div className="reader-rule" /><p>{book.description}</p><p>{book.experience}</p><p className="reader-note">This demo does not reproduce the book’s text. An authorized publisher preview can be added when available.</p><div className="reader-footer"><span>Take your time</span><span>01 / 01 · orientation</span></div></div>
+        <div className="audition-text"><span className="eyebrow">AN ORIGINAL ORIENTATION — NOT EXCERPTED TEXT</span><h2>{book.title}</h2><p className="audition-byline">A few thoughts on the kind of reading experience this book offers</p><div className="reader-rule" /><p>{book.description}</p><p>{book.experience}</p><BookTranslateBar title={book.title} text={`${book.description} ${book.experience}`} /><p className="reader-note">This demo does not reproduce the book’s text. An authorized publisher preview can be added when available.</p><div className="reader-footer"><span>Take your time</span><span>01 / 01 · orientation</span></div></div>
       </div>
-      <section className="reaction-section"><div className="reaction-heading"><div><span className="eyebrow">WHEN YOU’RE READY</span><h2>How did that experience feel?</h2><p>There’s no wrong reaction—even “not today” helps you find your way.</p></div></div><div className="reaction-options">{auditionReactions.map((option) => <button key={option} className={reaction === option ? "selected" : ""} onClick={() => choose(option)}>{reaction === option && <Check size={13} />}{option}</button>)}</div><label htmlFor="audition-note" className="field-label">Anything else you noticed? <span>optional</span></label><textarea id="audition-note" className="reflection-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="A word, a feeling, a question…" rows={3} /><SarvamVoicePanel mode="audition" language="Auto-detect" textDraft={note || reaction} onTranscript={(transcript) => setNote(transcript)} context={{ bookTitle: book.title, bookAuthor: book.author, interestTags: state.interestTags, catalogSummary: summarizeCatalog(books) }} voiceLabel="Speak your reaction" askLabel="Reflect with Sarvam" compact /><div className="reaction-actions"><button className="text-link" onClick={() => go("/explore")}>Try another direction <ArrowRight size={14} /></button><button className="button-primary" onClick={() => { if (!state.savedBookIds.includes(book.id)) update({ savedBookIds: [...state.savedBookIds, book.id] }); if (note.trim()) update({ reflections: [{ id: crypto.randomUUID(), text: note.trim(), bookId: book.id, createdAt: new Date().toISOString() }, ...state.reflections] }); toast.success("The book is waiting in your library whenever you are."); go("/library"); }}>Keep this possibility <Bookmark size={15} /></button></div></section>
+      <section className="reaction-section"><div className="reaction-heading"><div><span className="eyebrow">WHEN YOU’RE READY</span><h2>How did that experience feel?</h2><p>There’s no wrong reaction—even “not today” helps you find your way.</p></div></div><div className="reaction-options">{auditionReactions.map((option) => <button key={option} className={reaction === option ? "selected" : ""} onClick={() => choose(option)}>{reaction === option && <Check size={13} />}{option}</button>)}</div><label htmlFor="audition-note" className="field-label">Anything else you noticed? <span>optional</span></label><textarea id="audition-note" className="reflection-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="A word, a feeling, a question…" rows={3} /><SarvamVoicePanel mode="audition" language="Auto-detect" textDraft={note || reaction} onTranscript={(transcript) => setNote(transcript)} context={{ bookTitle: book.title, bookAuthor: book.author, interestTags: state.interestTags, catalogSummary: summarizeCatalog(books) }} voiceLabel="Speak your reaction" askLabel="Reflect with Sarvam" enablePrism compact /><div className="reaction-actions"><button className="text-link" onClick={() => { if (note.trim() && !window.confirm("Leave without keeping your note about this book?")) return; go("/explore"); }}>Try another direction <ArrowRight size={14} /></button><button className="button-primary" onClick={() => { if (!state.savedBookIds.includes(book.id)) update({ savedBookIds: [...state.savedBookIds, book.id] }); if (note.trim()) update({ reflections: [{ id: crypto.randomUUID(), text: note.trim(), bookId: book.id, createdAt: new Date().toISOString() }, ...state.reflections] }); toast.success("The book is waiting in your library whenever you are."); go("/library"); }}>Keep this possibility <Bookmark size={15} /></button></div></section>
     </main>
   );
 }
 
 function SanctuaryHome({ state, update, go }: ExploreProps) {
-  const currentBook = bookById(state.currentBookId);
+  const allBooks = [...books, ...(state.discoveredBooks ?? [])];
+  const currentBook = bookById(state.currentBookId, allBooks);
   const goalProgress = Math.min(100, Math.round((state.dailyMinutes / Math.max(1, state.dailyGoalMinutes)) * 100));
   return (
     <main className="sanctuary-page page-frame">
-      <div className="sanctuary-greeting"><div><span className="eyebrow"><span className="eyebrow-line" /> YOUR READING SANCTUARY</span><h1>Where will your curiosity<br /><em>take you today?</em></h1><p>A little time, whenever it feels right.</p></div><div className="date-note"><span className="tiny-sun">✳</span><span>Make yourself at home.</span></div></div>
+      <div className="sanctuary-greeting"><div><span className="eyebrow"><span className="eyebrow-line" /> YOUR READING SANCTUARY</span><h1>Where will your curiosity<br /><em>take you today?</em></h1><p>{state.remindersEnabled && state.dailyMinutes === 0 ? "Gentle reminder: even five quiet minutes with a page counts today." : "A little time, whenever it feels right."}</p></div><div className="date-note"><span className="tiny-sun">✳</span><span>Make yourself at home.</span></div></div>
       <div className="home-editorial-grid"><section className="continue-reading"><div className="continue-header"><SectionLabel number="TODAY">A quiet invitation</SectionLabel><span className="gentle-status"><span /> Whenever you’re ready</span></div><div className="continue-book"><BookCover book={currentBook} /><div><span className="eyebrow">A BOOK YOU’RE EXPLORING</span><h2>{currentBook.title}</h2><p className="continue-author">{currentBook.author}</p><p className="continue-note">{currentBook.experience}</p><div className="reading-progress-label"><span>Where you left off</span><span>{state.readingProgress}%</span></div><div className="reading-progress-bar"><span style={{ width: `${state.readingProgress}%` }} /></div><button className="text-link" onClick={() => go(`/audition/${currentBook.id}`)}>Return to this book <ArrowRight size={14} /></button></div></div></section>
-        <section className="daily-garden"><div className="daily-heading"><SectionLabel number="A GENTLE RHYTHM">Your reading garden</SectionLabel><Sprout size={18} /></div><div className="garden-growth"><div className="garden-stem"><span /><span /><span /></div><div><span className="daily-amount">{state.dailyMinutes}<small> / {state.dailyGoalMinutes} min</small></span><p>Today, at your own pace.</p></div></div><div className="reading-progress-bar goal-bar"><span style={{ width: `${goalProgress}%` }} /></div><button className="text-link" onClick={() => go("/you")}>See your reading journey <ArrowRight size={14} /></button></section></div>
+        <section className="daily-garden"><div className="daily-heading"><SectionLabel number="A GENTLE RHYTHM">Your reading garden</SectionLabel><Sprout size={18} /></div><div className="garden-growth"><div className="garden-stem"><span /><span /><span /></div><div><span className="daily-amount">{state.dailyMinutes}<small> / {state.dailyGoalMinutes} min</small></span><p>Today, at your own pace.</p></div></div><div className="reading-progress-bar goal-bar"><span style={{ width: `${goalProgress}%` }} /></div><button className="text-link" onClick={() => go("/journey")}>Open timer &amp; reading journey <ArrowRight size={14} /></button></section></div>
       <div className="home-lower-grid"><section className="home-discovery-prompt"><span className="eyebrow">A THREAD TO FOLLOW</span><h2>“{state.answers[0]?.answer ? state.answers[0].answer : "What have you been quietly curious about?"}”</h2><p>Your reading portrait is a sketch that can keep changing.</p><div className="home-thread-tags">{state.interestTags.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div><button className="text-link" onClick={() => go("/portrait")}>Revisit your portrait <ArrowRight size={14} /></button></section><section className="home-new-path"><div className="new-path-mark"><Compass size={24} /></div><span className="eyebrow">A DIFFERENT DIRECTION</span><h2>A question you haven’t asked yet.</h2><p>Find something new—or explore a little outside the paths you know.</p><button className="button-dark-outline" onClick={() => go("/explore")}>Wander the bookshop <ArrowRight size={14} /></button></section></div>
-      <section className="recent-reflections"><div><SectionLabel number="A MOMENT TO KEEP">Recent reflections</SectionLabel><h2>Ideas that stayed with you.</h2></div>{state.reflections.length ? <div className="recent-reflection-list">{state.reflections.slice(0, 2).map((item) => <p key={item.id}>“{item.text}” <span>{item.bookId ? bookById(item.bookId).title : "A thought of your own"}</span></p>)}</div> : <button className="text-link" onClick={() => go("/reflect")}>Leave yourself a thought <ArrowRight size={14} /></button>}</section>
+      <section className="recent-reflections"><div><SectionLabel number="A MOMENT TO KEEP">Recent reflections</SectionLabel><h2>Ideas that stayed with you.</h2></div>{state.reflections.length ? <div className="recent-reflection-list">{state.reflections.slice(0, 2).map((item) => <p key={item.id}>“{item.text}” <span>{item.bookId ? bookById(item.bookId, allBooks).title : "A thought of your own"}</span></p>)}</div> : <button className="text-link" onClick={() => go("/reflect")}>Leave yourself a thought <ArrowRight size={14} /></button>}</section>
     </main>
   );
 }
@@ -618,20 +631,33 @@ function Library({ state, update, go }: ExploreProps) {
   const saved = allBooks.filter((book) => state.savedBookIds.includes(book.id));
   return (
     <main className="library-page page-frame"><div className="page-heading-row"><div><SectionLabel number="05">Your personal shelves</SectionLabel><h1>A place for <em>possibilities.</em></h1><p>Books can wait here until you feel like meeting them.</p></div><span className="library-count"><BookMarked size={17} /> {saved.length} {saved.length === 1 ? "book" : "books"}</span></div>
-      {saved.length ? <div className="library-shelf">{saved.map((book) => <article className="library-book" key={book.id}><button className="library-cover-button" onClick={() => go(`/books/${book.id}`)}><BookCover book={book} /></button><div className="library-book-copy"><span className="eyebrow">{book.shelf}</span><h2>{book.title}</h2><p className="continue-author">{book.author}</p><p>{book.resonates}</p><div className="library-book-actions"><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Get to know it <ArrowRight size={14} /></button><button className="text-link muted-action" onClick={() => go(`/audition/${book.id}`)}>Book Audition <ArrowRight size={13} /></button><button className="remove-saved" onClick={() => { update({ savedBookIds: state.savedBookIds.filter((id) => id !== book.id) }); toast("Removed from your shelves."); }}><Trash2 size={14} /> Remove</button></div></div></article>)}</div> : <div className="empty-shelf"><div className="empty-mark"><BookOpen size={27} /></div><span className="eyebrow">AN OPEN PAGE</span><h2>Your shelves are ready when you are.</h2><p>Explore a few thoughtful possibilities, then save the ones you’d like to return to. Nothing needs to be decided today.</p><button className="button-primary" onClick={() => go("/explore")}>Explore a little <ArrowRight size={15} /></button></div>}
+      {saved.length ? <div className="library-shelf">{saved.map((book) => <article className="library-book" key={book.id}><button className="library-cover-button" onClick={() => go(`/books/${book.id}`)}><BookCover book={book} /></button><div className="library-book-copy"><span className="eyebrow">{book.shelf}</span><h2>{book.title}</h2><p className="continue-author">{book.author}</p><p>{book.resonates}</p><div className="library-book-actions"><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Get to know it <ArrowRight size={14} /></button><button className="text-link muted-action" onClick={() => go(`/audition/${book.id}`)}>Book Audition <ArrowRight size={13} /></button><button className="text-link muted-action" onClick={() => { update({ currentBookId: book.id }); toast.success(`Now reading “${book.title}”.`); }}>{state.currentBookId === book.id ? "Reading now" : "Set as reading"}</button><button className="remove-saved" onClick={() => { update({ savedBookIds: state.savedBookIds.filter((id) => id !== book.id) }); toast("Removed from your shelves."); }}><Trash2 size={14} /> Remove</button></div></div></article>)}</div> : <div className="empty-shelf"><div className="empty-mark"><BookOpen size={27} /></div><span className="eyebrow">AN OPEN PAGE</span><h2>Your shelves are ready when you are.</h2><p>Explore a few thoughtful possibilities, then save the ones you’d like to return to. Nothing needs to be decided today.</p><button className="button-primary" onClick={() => go("/explore")}>Explore a little <ArrowRight size={15} /></button></div>}
     </main>
   );
 }
 
 function ReflectionStudio({ state, update }: { state: DemoState; update: (partial: Partial<DemoState>) => void }) {
-  const [draft, setDraft] = useState("");
-  const [selectedBook, setSelectedBook] = useState("");
+  const DRAFT_KEY = "readcompass-reflect-draft-v1";
+  const [draft, setDraft] = useState(() => {
+    try { return window.localStorage.getItem(DRAFT_KEY) ?? ""; } catch { return ""; }
+  });
+  const [selectedBook, setSelectedBook] = useState(state.currentBookId || "");
   const [language, setLanguage] = useState("English");
   const [docStatus, setDocStatus] = useState<string | null>(null);
   const [recallModel, setRecallModel] = useState<string>(TOKEN_FACTORY_MODEL_OPTIONS[0].id);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editingEntryText, setEditingEntryText] = useState("");
   const allBooks = [...books, ...(state.discoveredBooks ?? [])];
+  useEffect(() => {
+    try {
+      if (draft) window.localStorage.setItem(DRAFT_KEY, draft);
+      else window.localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [draft]);
   const dueReflections = state.reflections.filter(
     (entry) => entry.recallQuestions?.length && (!entry.nextReviewAt || new Date(entry.nextReviewAt).getTime() <= Date.now()),
   );
@@ -701,10 +727,21 @@ function ReflectionStudio({ state, update }: { state: DemoState; update: (partia
     const reflection = { id: crypto.randomUUID(), text: draft.trim(), bookId: selectedBook || undefined, createdAt: new Date().toISOString() };
     update({ reflections: [reflection, ...state.reflections] });
     setDraft("");
+    try { window.localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     toast.success("A thought worth keeping, saved here.");
   };
+  const saveEditedReflection = (entryId: string) => {
+    const trimmed = editingEntryText.trim();
+    if (!trimmed) return;
+    update({
+      reflections: state.reflections.map((item) => item.id === entryId ? { ...item, text: trimmed } : item),
+    });
+    setEditingEntryId(null);
+    setEditingEntryText("");
+    toast.success("Reflection updated.");
+  };
   return (
-    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>Write, speak, or import a note—then pause with a quiet reflection and active recall.</p></div></div>{dueReflections.length > 0 && <section className="recall-due-banner"><div><span className="eyebrow">DUE TO REVISIT · {dueReflections.length}</span><h3>{dueReflections[0].recallQuestions?.[0]?.prompt}</h3><p>{dueReflections[0].realLifePrompt}</p></div><div className="recall-due-actions"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(dueReflections[0].id, false)}>Revisit tomorrow</button><button type="button" className="button-primary reflection-save-btn" onClick={() => markReviewed(dueReflections[0].id, true)}>Remembered <Check size={13} /></button></div></section>}<div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span><div className="reflection-prompt-chips">{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div></div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Private on this device</span><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><SarvamVoicePanel mode="reflection" language={language} textDraft={draft} useDictate dictateReference={summarizeCatalog(books)} onTranscript={(transcript, code) => { setDraft((current) => current ? `${current}\n${transcript}` : transcript); if (code && code !== "unknown") { const label = languageCodeToLabel(code); if (SARVAM_LANGUAGES.some((item) => item.label === label)) setLanguage(label); } }} context={{ interestTags: state.interestTags, answers: state.answers, bookTitle: selectedBook ? bookById(selectedBook, allBooks).title : undefined, bookAuthor: selectedBook ? bookById(selectedBook, allBooks).author : undefined, catalogSummary: summarizeCatalog(books) }} voiceLabel="Dictate" askLabel="Pause with AI" leadingAction={<label className="sarvam-upload-button" aria-disabled={Boolean(docStatus)}><FileUp size={14} /> {docStatus || "Import note"}<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden disabled={Boolean(docStatus)} onChange={(e) => { void handleDocumentImport(e.target.files?.[0]); e.target.value = ""; }} /></label>} trailingAction={<button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim()} onClick={addReflection}>Keep note <ArrowRight size={14} /></button>} /></div><div className="reflection-honesty"><span className="sarvam-dot" /><p>Powered by Sarvam AI — Dictate, Document AI, Mayura, Sarvam 105B, Token Factory (GLM / Gemma / Qwen) &amp; Bulbul.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Your reflections</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><label className="recall-model-select"><span>Recall model:</span><select aria-label="Token Factory model for recall quiz" value={recallModel} onChange={(e) => setRecallModel(e.target.value)}>{TOKEN_FACTORY_MODEL_OPTIONS.map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}</select></label></div>{state.reflections.length ? <div className="reflection-list">{state.reflections.map((entry) => <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId, allBooks).title : "Your own thought"}</span></div><div className="reflection-entry-body"><p>{entry.text}</p><div className="reflection-entry-actions"><button type="button" className="sarvam-mini-button" disabled={generatingId === entry.id} onClick={() => void generateRecallForEntry(entry.id)}><Sparkles size={12} /> {generatingId === entry.id ? "Creating…" : entry.recallQuestions?.length ? "Refresh recall quiz" : "Create recall quiz"}</button>{entry.nextReviewAt && <span className="recall-schedule-pill">Next review: {new Date(entry.nextReviewAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ({entry.reviewIntervalDays ?? 1}d)</span>}</div>{entry.recallQuestions && entry.recallQuestions.length > 0 && <div className="recall-box"><span className="eyebrow">ACTIVE RECALL · {entry.recallModel || "TOKEN FACTORY"}</span>{entry.recallQuestions.map((q, idx) => { const hintKey = `${entry.id}-${idx}`; return <div key={hintKey} className="recall-item"><p><strong>Q{idx + 1}.</strong> {q.prompt}</p><button type="button" className="text-link recall-hint-btn" onClick={() => setRevealedHints((prev) => ({ ...prev, [hintKey]: !prev[hintKey] }))}>{revealedHints[hintKey] ? "Hide cue" : "Show cue"}</button>{revealedHints[hintKey] && <p className="recall-hint-text">{q.hint}</p>}</div>; })}{entry.realLifePrompt && <p className="recall-real-life"><em>Try noticing:</em> {entry.realLifePrompt}</p>}<div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(entry.id, false)}>Revisit tomorrow</button><button type="button" className="sarvam-mini-button recall-ok" onClick={() => markReviewed(entry.id, true)}><Check size={12} /> Remembered</button></div></div>}</div><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></article>)}</div> : <p className="empty-reflections">Your first reflection can be as small as one sentence.</p>}</section></main>
+    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>Write, speak, or import a note—then pause with a quiet reflection and active recall.</p></div></div>{dueReflections.length > 0 && <section className="recall-due-banner"><div><span className="eyebrow">DUE TO REVISIT · {dueReflections.length}</span><h3>{dueReflections[0].recallQuestions?.[0]?.prompt}</h3><p>{dueReflections[0].realLifePrompt}</p></div><div className="recall-due-actions"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(dueReflections[0].id, false)}>Revisit tomorrow</button><button type="button" className="button-primary reflection-save-btn" onClick={() => markReviewed(dueReflections[0].id, true)}>Remembered <Check size={13} /></button></div></section>}<div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span><div className="reflection-prompt-chips">{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div></div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Private on this device</span><div className="editor-topline-controls"><label className="language-select"><span className="sr-only">Link reflection to book</span><select value={selectedBook} onChange={(e) => setSelectedBook(e.target.value)}><option value="">No specific book</option>{allBooks.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}</select></label><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label></div></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><div className="reflection-char-row"><span>Draft auto-saved locally</span><span>{draft.length}/1600</span></div><SarvamVoicePanel mode="reflection" language={language} textDraft={draft} useDictate dictateReference={summarizeCatalog(allBooks)} onTranscript={(transcript, code) => { setDraft((current) => current ? `${current}\n${transcript}` : transcript); if (code && code !== "unknown") { const label = languageCodeToLabel(code); if (SARVAM_LANGUAGES.some((item) => item.label === label)) setLanguage(label); } }} context={{ interestTags: state.interestTags, answers: state.answers, bookTitle: selectedBook ? bookById(selectedBook, allBooks).title : undefined, bookAuthor: selectedBook ? bookById(selectedBook, allBooks).author : undefined, catalogSummary: summarizeCatalog(allBooks) }} voiceLabel="Dictate" askLabel="Pause with AI" leadingAction={<label className="sarvam-upload-button" aria-disabled={Boolean(docStatus)}><FileUp size={14} /> {docStatus || "Import note"}<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden disabled={Boolean(docStatus)} onChange={(e) => { void handleDocumentImport(e.target.files?.[0]); e.target.value = ""; }} /></label>} trailingAction={<button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim()} onClick={addReflection}>Keep note <ArrowRight size={14} /></button>} /></div><div className="reflection-honesty"><span className="sarvam-dot" /><p>Powered by Sarvam AI — Dictate, Document AI, Mayura, Sarvam 105B, Token Factory (GLM / Gemma / Qwen) &amp; Bulbul.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Your reflections</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><label className="recall-model-select"><span>Recall model:</span><select aria-label="Token Factory model for recall quiz" value={recallModel} onChange={(e) => setRecallModel(e.target.value)}>{TOKEN_FACTORY_MODEL_OPTIONS.map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}</select></label></div>{state.reflections.length ? <div className="reflection-list">{state.reflections.map((entry) => <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId, allBooks).title : "Your own thought"}</span></div><div className="reflection-entry-body">{editingEntryId === entry.id ? <div className="reflection-edit-box"><textarea className="reflection-input" rows={3} maxLength={1600} value={editingEntryText} onChange={(e) => setEditingEntryText(e.target.value)} /><div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => setEditingEntryId(null)}>Cancel</button><button type="button" className="button-primary reflection-save-btn" onClick={() => saveEditedReflection(entry.id)}>Save edit</button></div></div> : <p>{entry.text}</p>}<div className="reflection-entry-actions"><button type="button" className="sarvam-mini-button" disabled={generatingId === entry.id} onClick={() => void generateRecallForEntry(entry.id)}><Sparkles size={12} /> {generatingId === entry.id ? "Creating…" : entry.recallQuestions?.length ? "Refresh recall quiz" : "Create recall quiz"}</button>{entry.nextReviewAt && <span className="recall-schedule-pill">Next review: {new Date(entry.nextReviewAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ({entry.reviewIntervalDays ?? 1}d)</span>}</div>{entry.recallQuestions && entry.recallQuestions.length > 0 && <div className="recall-box"><span className="eyebrow">ACTIVE RECALL · {entry.recallModel || "TOKEN FACTORY"}</span>{entry.recallQuestions.map((q, idx) => { const hintKey = `${entry.id}-${idx}`; return <div key={hintKey} className="recall-item"><p><strong>Q{idx + 1}.</strong> {q.prompt}</p><button type="button" className="text-link recall-hint-btn" onClick={() => setRevealedHints((prev) => ({ ...prev, [hintKey]: !prev[hintKey] }))}>{revealedHints[hintKey] ? "Hide cue" : "Show cue"}</button>{revealedHints[hintKey] && <p className="recall-hint-text">{q.hint}</p>}</div>; })}{entry.realLifePrompt && <p className="recall-real-life"><em>Try noticing:</em> {entry.realLifePrompt}</p>}<div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(entry.id, false)}>Revisit tomorrow</button><button type="button" className="sarvam-mini-button recall-ok" onClick={() => markReviewed(entry.id, true)}><Check size={12} /> Remembered</button></div></div>}</div><div className="reflection-entry-tools"><button className="remove-saved" onClick={() => { setEditingEntryId(entry.id); setEditingEntryText(entry.text); }} aria-label="Edit reflection"><Pencil size={13} /> Edit</button><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></div></article>)}</div> : <p className="empty-reflections">Your first reflection can be as small as one sentence.</p>}</section></main>
   );
 }
 
@@ -728,7 +765,8 @@ function ReadingTimer({ book, onFinish }: { book: Book; onFinish: (minutes: numb
 }
 
 function Journey({ state, update, go }: ExploreProps) {
-  const currentBook = bookById(state.currentBookId);
+  const allBooks = [...books, ...(state.discoveredBooks ?? [])];
+  const currentBook = bookById(state.currentBookId, allBooks);
   const logSession = (minutes: number) => {
     const session = { id: crypto.randomUUID(), minutes, bookId: currentBook.id, createdAt: new Date().toISOString() };
     update({ sessions: [session, ...state.sessions], dailyMinutes: state.dailyMinutes + minutes, readingProgress: Math.min(100, state.readingProgress + Math.max(1, Math.round(minutes * .55))) });
@@ -744,18 +782,152 @@ function Journey({ state, update, go }: ExploreProps) {
     return { day, minutes, today: date.toDateString() === new Date().toDateString() };
   });
   const goalPercentage = Math.min(100, Math.round((state.dailyMinutes / Math.max(1, state.dailyGoalMinutes)) * 100));
-  return <main className="journey-page page-frame"><div className="page-heading-row"><div><SectionLabel number="07">Your reading journey</SectionLabel><h1>A rhythm, <em>not a race.</em></h1><p>Whenever you’re ready, your book is waiting.</p></div><button className="text-link" onClick={() => go("/garden")}>Visit your Knowledge Garden <ArrowRight size={14} /></button></div><div className="journey-grid"><section className="timer-area"><ReadingTimer book={currentBook} onFinish={logSession} /><div className="gentle-goal"><div><span className="eyebrow">TODAY’S GENTLE GOAL</span><h2>{state.dailyGoalMinutes} minutes, if it feels right.</h2><p>You’ve spent {state.dailyMinutes} minutes with a book today. There’s no catching up to do.</p></div><div className="goal-ring" style={{ "--goal": `${goalPercentage * 3.6}deg` } as CSSProperties}><span>{goalPercentage}<small>%</small></span></div></div><div className="goal-adjust"><span>A comfortable daily invitation</span><div><button onClick={() => update({ dailyGoalMinutes: Math.max(5, state.dailyGoalMinutes - 5) })} aria-label="Reduce daily reading goal">−</button><span>{state.dailyGoalMinutes} min</span><button onClick={() => update({ dailyGoalMinutes: Math.min(60, state.dailyGoalMinutes + 5) })} aria-label="Increase daily reading goal">+</button></div></div></section><section className="week-panel"><div className="week-panel-heading"><SectionLabel number="A WEEK AT YOUR PACE">Reading, gently</SectionLabel><Leaf size={18} /></div><div className="week-bars" role="img" aria-label="Reading activity for the current week">{weekBars.map((item, index) => <div className={`week-day ${item.today ? "today" : ""}`} key={index}><div className="week-bar-track"><span style={{ height: `${item.minutes ? Math.min(100, Math.max(8, item.minutes * 9)) : 0}%` }} /></div><span>{item.day}</span></div>)}</div><p className="week-caption">A small moment counts. A quiet week is still yours.</p><div className="week-total"><span>{state.sessions.reduce((sum, session) => sum + session.minutes, 0)}</span><p>minutes shared with books<br /><small>since you began exploring</small></p></div><div className="session-history"><span className="eyebrow">RECENT MOMENTS</span>{state.sessions.slice(0, 3).length ? state.sessions.slice(0, 3).map((session) => <div className="session-row" key={session.id}><span><BookOpen size={14} />{bookById(session.bookId).title}</span><b>{session.minutes} min</b></div>) : <p>Nothing to log until you feel like reading.</p>}</div></section></div><div className="journey-encouragement"><Sprout size={18} /><p>“{state.dailyMinutes ? "A moment of attention is a real beginning." : "Whenever you’re ready, your book is waiting."}”</p><span>There’s no streak to lose.</span></div></main>;
+  return <main className="journey-page page-frame"><div className="page-heading-row"><div><SectionLabel number="07">Your reading journey</SectionLabel><h1>A rhythm, <em>not a race.</em></h1><p>Whenever you’re ready, your book is waiting.</p></div><button className="text-link" onClick={() => go("/garden")}>Visit your Knowledge Garden <ArrowRight size={14} /></button></div><div className="journey-grid"><section className="timer-area"><ReadingTimer book={currentBook} onFinish={logSession} /><div className="gentle-goal"><div><span className="eyebrow">TODAY’S GENTLE GOAL</span><h2>{state.dailyGoalMinutes} minutes, if it feels right.</h2><p>You’ve spent {state.dailyMinutes} minutes with a book today. There’s no catching up to do.</p></div><div className="goal-ring" style={{ "--goal": `${goalPercentage * 3.6}deg` } as CSSProperties}><span>{goalPercentage}<small>%</small></span></div></div><div className="goal-adjust"><span>A comfortable daily invitation</span><div><button onClick={() => update({ dailyGoalMinutes: Math.max(5, state.dailyGoalMinutes - 5) })} aria-label="Reduce daily reading goal">−</button><span>{state.dailyGoalMinutes} min</span><button onClick={() => update({ dailyGoalMinutes: Math.min(60, state.dailyGoalMinutes + 5) })} aria-label="Increase daily reading goal">+</button></div></div></section><section className="week-panel"><div className="week-panel-heading"><SectionLabel number="A WEEK AT YOUR PACE">Reading, gently</SectionLabel><Leaf size={18} /></div><div className="week-bars" role="img" aria-label="Reading activity for the current week">{weekBars.map((item, index) => <div className={`week-day ${item.today ? "today" : ""}`} key={index}><div className="week-bar-track"><span style={{ height: `${item.minutes ? Math.min(100, Math.max(8, item.minutes * 9)) : 0}%` }} /></div><span>{item.day}</span></div>)}</div><p className="week-caption">A small moment counts. A quiet week is still yours.</p><div className="week-total"><span>{state.sessions.reduce((sum, session) => sum + session.minutes, 0)}</span><p>minutes shared with books<br /><small>since you began exploring</small></p></div><div className="session-history"><span className="eyebrow">RECENT MOMENTS</span>{state.sessions.slice(0, 3).length ? state.sessions.slice(0, 3).map((session) => <div className="session-row" key={session.id}><span><BookOpen size={14} />{bookById(session.bookId, allBooks).title}</span><b>{session.minutes} min</b></div>) : <p>Nothing to log until you feel like reading.</p>}</div></section></div><div className="journey-encouragement"><Sprout size={18} /><p>“{state.dailyMinutes ? "A moment of attention is a real beginning." : "Whenever you’re ready, your book is waiting."}”</p><span>There’s no streak to lose.</span></div></main>;
+}
+
+function VoiceStudioCard() {
+  const [voices, setVoices] = useState<ClonedVoice[]>([]);
+  const [recording, setRecording] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [voiceName, setVoiceName] = useState("My Reading Voice");
+  const [busy, setBusy] = useState(false);
+  const [selectedVoiceId, setSelectedVoiceId] = useState("");
+  const recRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    void listCustomVoicesClient().then((list) => {
+      setVoices(list);
+      if (list[0]?.id) setSelectedVoiceId(list[0].id);
+    });
+  }, []);
+
+  const stopSample = () => {
+    if (recRef.current && recRef.current.state !== "inactive") recRef.current.stop();
+  };
+
+  const startSample = async () => {
+    if (!consent) {
+      toast.info("Please tick the voice consent box first.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      const rec = new MediaRecorder(stream);
+      recRef.current = rec;
+      rec.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+      rec.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        if (blob.size < 2000) {
+          toast.info("Record 10–15 seconds reading aloud so Sarvam can clone clearly.");
+          return;
+        }
+        setBusy(true);
+        void blobToWav16k(blob)
+          .then((wav) => createCustomVoiceClient({
+            name: voiceName || "My Reading Voice",
+            languageCode: "en-IN",
+            audioBase64: wav.base64,
+            audioMimeType: wav.mimeType,
+          }))
+          .then((created) => {
+            toast.success("Custom voice saved in Content Studio.");
+            return listCustomVoicesClient().then((list) => {
+              setVoices(list);
+              if (created.voiceId) setSelectedVoiceId(created.voiceId);
+            });
+          })
+          .catch((err) => toast.error(err instanceof Error ? err.message : "Could not create voice."))
+          .finally(() => setBusy(false));
+      };
+      rec.start();
+      setRecording(true);
+      window.setTimeout(stopSample, 13000);
+    } catch {
+      toast.error("Microphone permission was not granted.");
+    }
+  };
+
+  const previewClone = async () => {
+    if (!selectedVoiceId || busy) return;
+    setBusy(true);
+    try {
+      const audio = await speakWithClonedVoiceClient({
+        voiceId: selectedVoiceId,
+        text: "A small beginning is still a beginning. Keep what stays with you.",
+        languageCode: "en-IN",
+      });
+      await createAudioFromBase64(audio.audioBase64, audio.audioMimeType).play();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Voice preview failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="voice-studio-card">
+      <div className="voice-studio-head">
+        <div>
+          <span className="eyebrow">SARVAM CONTENT STUDIO · OPTIONAL</span>
+          <h3>Instant Voice Cloning</h3>
+          <p>Create your own consented voice profile to hear reflections read aloud in your voice.</p>
+        </div>
+      </div>
+      <div className="voice-studio-row">
+        <input
+          type="text"
+          value={voiceName}
+          onChange={(e) => setVoiceName(e.target.value)}
+          placeholder="Voice label"
+          aria-label="Custom voice name"
+        />
+        <label className="voice-consent">
+          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+          <span>I consent to cloning my own voice sample</span>
+        </label>
+        <button type="button" className="sarvam-mini-button" disabled={busy} onClick={recording ? stopSample : () => void startSample()}>
+          <Mic size={13} /> {recording ? "Stop sample (max 13s)" : busy ? "Working…" : "Record 12s sample"}
+        </button>
+      </div>
+      {voices.length > 0 && (
+        <div className="voice-studio-row">
+          <select aria-label="Saved cloned voices" value={selectedVoiceId} onChange={(e) => setSelectedVoiceId(e.target.value)}>
+            {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select>
+          <button type="button" className="sarvam-mini-button" disabled={busy} onClick={() => void previewClone()}>
+            <Volume2 size={13} /> Preview in my voice
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function YouPage({ state, update, go }: ExploreProps) {
-  const currentBook = bookById(state.currentBookId);
-  return <main className="you-page page-frame"><div className="you-heading"><span className="eyebrow"><span className="eyebrow-line" /> A space to make your own</span><h1>Your reading life,<br /><em>still unfolding.</em></h1><p>Your curiosity has room to change here.</p></div><div className="you-profile"><div className="you-profile-mark"><Sprout size={30} strokeWidth={1.3} /></div><div><span className="eyebrow">YOUR CURRENT READING PORTRAIT</span><h2>{getPortraitTitle(state)}</h2><p>{state.portraitNote}</p><div className="interest-list">{state.interestTags.slice(0, 4).map((tag) => <span className="interest-pill" key={tag}><span />{tag}</span>)}</div></div><button className="text-link" onClick={() => go("/portrait")}>Refine your portrait <ArrowRight size={14} /></button></div><div className="you-sections"><section className="you-book-section"><SectionLabel number="YOUR CURRENT BOOK">A page to return to</SectionLabel><div className="you-book-row"><BookCover book={currentBook} /><div><h3>{currentBook.title}</h3><p>{currentBook.author}</p><span>{state.readingProgress}% of your reading journey</span></div><button className="text-link" onClick={() => go(`/audition/${currentBook.id}`)}>Continue <ArrowRight size={14} /></button></div></section><section className="you-settings"><SectionLabel number="YOUR PREFERENCES">Make it comfortable</SectionLabel><div className="setting-row"><div><b>Gentle reminders</b><span>Optional invitations, never streak notices.</span></div><button className={`switch-control ${state.remindersEnabled ? "on" : ""}`} role="switch" aria-checked={state.remindersEnabled} onClick={() => update({ remindersEnabled: !state.remindersEnabled })}><span /></button></div><div className="setting-row"><div><b>Warm reading page</b><span>A softer parchment tone for quieter hours.</span></div><button className={`switch-control ${state.warmMode ? "on" : ""}`} role="switch" aria-checked={state.warmMode} onClick={() => update({ warmMode: !state.warmMode })}><span /></button></div><div className="account-note"><span className="privacy-mark"><Check size={13} /></span><p>Your demo journey is saved only in this browser. No account needed; you can reset it below.</p></div></section></div><div className="you-bottom-links"><button className="text-link" onClick={() => go("/garden")}><Sprout size={15} /> Explore your Knowledge Garden <ArrowRight size={14} /></button><button className="text-link reset-link" onClick={() => { if (window.confirm("Clear this browser’s Page & Pause demo journey? This removes saved answers, books, sessions, and reflections.")) { update(createInitialState()); go("/"); toast("Your demo journey has been cleared."); } }}><RotateCcw size={14} /> Clear demo journey</button></div></main>;
+  const allBooks = [...books, ...(state.discoveredBooks ?? [])];
+  const currentBook = bookById(state.currentBookId, allBooks);
+  const toggleReminders = () => {
+    const next = !state.remindersEnabled;
+    update({ remindersEnabled: next });
+    if (next) {
+      toast.success("Gentle in-app reading invitations enabled on your Home page.");
+    } else {
+      toast("Gentle invitations paused.");
+    }
+  };
+  return <main className="you-page page-frame"><div className="you-heading"><span className="eyebrow"><span className="eyebrow-line" /> A space to make your own</span><h1>Your reading life,<br /><em>still unfolding.</em></h1><p>Your curiosity has room to change here.</p></div><div className="you-profile"><div className="you-profile-mark"><Sprout size={30} strokeWidth={1.3} /></div><div><span className="eyebrow">YOUR CURRENT READING PORTRAIT</span><h2>{getPortraitTitle(state)}</h2><p>{state.portraitNote}</p><div className="interest-list">{state.interestTags.slice(0, 4).map((tag) => <span className="interest-pill" key={tag}><span />{tag}</span>)}</div></div><button className="text-link" onClick={() => go("/portrait")}>Refine your portrait <ArrowRight size={14} /></button></div><div className="you-sections"><section className="you-book-section"><SectionLabel number="YOUR CURRENT BOOK">A page to return to</SectionLabel><div className="you-book-row"><BookCover book={currentBook} /><div><h3>{currentBook.title}</h3><p>{currentBook.author}</p><span>{state.readingProgress}% of your reading journey</span></div><button className="text-link" onClick={() => go(`/audition/${currentBook.id}`)}>Continue <ArrowRight size={14} /></button></div><button className="button-dark-outline you-timer-link" onClick={() => go("/journey")}><Timer size={14} /> Open reading timer &amp; weekly log</button></section><section className="you-settings"><SectionLabel number="YOUR PREFERENCES">Make it comfortable</SectionLabel><div className="setting-row"><div><b>Gentle reminders</b><span>Shows a calm daily nudge on your Home page (no push spam).</span></div><button className={`switch-control ${state.remindersEnabled ? "on" : ""}`} role="switch" aria-checked={state.remindersEnabled} onClick={toggleReminders}><span /></button></div><div className="setting-row"><div><b>Warm reading page</b><span>A softer parchment tone for quieter hours.</span></div><button className={`switch-control ${state.warmMode ? "on" : ""}`} role="switch" aria-checked={state.warmMode} onClick={() => update({ warmMode: !state.warmMode })}><span /></button></div><div className="account-note"><span className="privacy-mark"><Check size={13} /></span><p>Your reading journey is saved only in this browser. No account needed; you can reset it below.</p></div></section></div><VoiceStudioCard /><div className="you-bottom-links"><button className="text-link" onClick={() => go("/garden")}><Sprout size={15} /> Explore your Knowledge Garden <ArrowRight size={14} /></button><button className="text-link reset-link" onClick={() => { if (window.confirm("Clear this browser’s Page & Pause journey? This removes saved answers, books, sessions, and reflections.")) { update(createInitialState()); try { window.localStorage.removeItem("readcompass-reflect-draft-v1"); } catch { /* ignore */ } go("/"); toast("Your demo journey has been cleared."); } }}><RotateCcw size={14} /> Clear demo journey</button></div></main>;
 }
 
 function KnowledgeGarden({ state, go }: { state: DemoState; go: (path: string) => void }) {
   const center = state.interestTags[0] ?? "Curiosity";
   const branches = state.interestTags.slice(1, 5);
-  return <main className="knowledge-page page-frame"><button className="back-link" onClick={() => go("/you")}><ArrowLeft size={15} /> Back to your reading journey</button><div className="knowledge-heading"><SectionLabel number="08">Your Knowledge Garden</SectionLabel><h1>An idea can <em>grow roots.</em></h1><p>A small map of interests and thoughts you’ve gathered. Nothing here needs to be complete.</p></div><div className="knowledge-map-wrap"><div className="knowledge-root"><span className="root-halo"><Sprout size={24} /></span><b>{center}</b><small>where this began</small></div><div className="knowledge-branches">{branches.length ? branches.map((tag, index) => <div className={`knowledge-branch branch-${index}`} key={tag}><span className="branch-dot"><Leaf size={13} /></span><b>{tag}</b><small>{index === 0 ? "An open question" : index === 1 ? "A thought to explore" : "A possible connection"}</small></div>) : <div className="knowledge-branch branch-0"><span className="branch-dot"><Leaf size={13} /></span><b>A new interest</b><small>Your garden grows as you explore.</small></div>}<div className="knowledge-branch branch-reflections"><span className="branch-dot reflection-dot"><Feather size={13} /></span><b>{state.reflections.length ? `${state.reflections.length} reflection${state.reflections.length === 1 ? "" : "s"}` : "Space for a reflection"}</b><small>{state.reflections[0]?.text?.slice(0, 62) || "What stays with you can take root here."}</small></div></div><LeafLine className="knowledge-botanical" /></div><div className="knowledge-foot"><p>These connections are a gentle visual aid, not a verified summary of any book.</p><button className="button-primary" onClick={() => go("/reflect")}>Add a thought <ArrowRight size={14} /></button><button className="text-link" onClick={() => go("/explore")}>Find another thread <ArrowRight size={14} /></button></div></main>;
+  return <main className="knowledge-page page-frame"><button className="back-link" onClick={() => go("/you")}><ArrowLeft size={15} /> Back to your reading journey</button><div className="knowledge-heading"><SectionLabel number="08">Your Knowledge Garden</SectionLabel><h1>An idea can <em>grow roots.</em></h1><p>Click any thread to explore books or jump straight to your reflections.</p></div><div className="knowledge-map-wrap"><button type="button" className="knowledge-root" onClick={() => go("/explore")}><span className="root-halo"><Sprout size={24} /></span><b>{center}</b><small>explore books</small></button><div className="knowledge-branches">{branches.length ? branches.map((tag, index) => <button type="button" className={`knowledge-branch branch-${index}`} key={tag} onClick={() => go("/explore")}><span className="branch-dot"><Leaf size={13} /></span><b>{tag}</b><small>{index === 0 ? "Explore related books" : index === 1 ? "Follow this thread" : "See possibilities"}</small></button>) : <button type="button" className="knowledge-branch branch-0" onClick={() => go("/explore")}><span className="branch-dot"><Leaf size={13} /></span><b>A new interest</b><small>Your garden grows as you explore.</small></button>}<button type="button" className="knowledge-branch branch-reflections" onClick={() => go("/reflect")}><span className="branch-dot reflection-dot"><Feather size={13} /></span><b>{state.reflections.length ? `${state.reflections.length} reflection${state.reflections.length === 1 ? "" : "s"}` : "Space for a reflection"}</b><small>{state.reflections[0]?.text?.slice(0, 62) || "What stays with you can take root here."}</small></button></div><LeafLine className="knowledge-botanical" /></div><div className="knowledge-foot"><p>These connections are a gentle visual aid, not a verified summary of any book.</p><button className="button-primary" onClick={() => go("/reflect")}>Add a thought <ArrowRight size={14} /></button><button className="text-link" onClick={() => go("/explore")}>Find another thread <ArrowRight size={14} /></button></div></main>;
 }
 
 export default function Home() {
@@ -769,14 +941,14 @@ export default function Home() {
   const landing = location === "/" && !state.profileComplete;
   const mainContent = (() => {
     if (landing) return <Landing go={go} />;
-    if (location === "/discover" && !state.profileComplete) return <Discovery state={state} update={update} go={go} />;
-    if (location === "/discover" && state.profileComplete) return <Explore state={state} update={update} go={go} />;
+    if (location === "/discover") return <Discovery state={state} update={update} go={go} />;
     if (location === "/portrait") return state.profileComplete ? <Portrait state={state} update={update} go={go} /> : <Discovery state={state} update={update} go={go} />;
     if (location === "/explore") return state.profileComplete ? <Explore state={state} update={update} go={go} /> : <Discovery state={state} update={update} go={go} />;
     if (location.startsWith("/books/") && dynamicBook) return <BookDetail book={dynamicBook} state={state} update={update} go={go} />;
     if (location.startsWith("/audition/") && dynamicBook) return <Audition book={dynamicBook} state={state} update={update} go={go} />;
     if (location === "/library") return <Library state={state} update={update} go={go} />;
     if (location === "/reflect") return <ReflectionStudio state={state} update={update} />;
+    if (location === "/journey") return <Journey state={state} update={update} go={go} />;
     if (location === "/you") return <YouPage state={state} update={update} go={go} />;
     if (location === "/garden") return <KnowledgeGarden state={state} go={go} />;
     return <SanctuaryHome state={state} update={update} go={go} />;

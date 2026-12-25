@@ -9,7 +9,10 @@ type Props = {
 export default function BookCover({ book, className = "" }: Props) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const coverUrl = `https://covers.openlibrary.org/b/isbn/${book.isbn}-L.jpg`;
+  const isbn = book.isbn?.trim() ?? "";
+  const hasCover = Boolean(isbn) && !failed;
+  const coverUrl = hasCover ? `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-L.jpg` : "";
+
   return (
     <div
       className={`book-cover ${className}`}
@@ -22,7 +25,7 @@ export default function BookCover({ book, className = "" }: Props) {
         <span className="cover-author">{book.author}</span>
         <span className="cover-leaf">✳</span>
       </div>
-      {!failed && (
+      {hasCover && (
         <img
           src={coverUrl}
           alt={`Cover of ${book.title}`}
