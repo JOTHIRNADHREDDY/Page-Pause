@@ -6,7 +6,7 @@ import {
   synthesizeWithBulbul,
   transcribeWithSaaras,
   type ReadingContext,
-} from "../_sarvam";
+} from "../_sarvam.js";
 
 type VoiceTurnRequest = {
   audioBase64?: string;

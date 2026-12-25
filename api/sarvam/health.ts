@@ -1,4 +1,4 @@
-import { DEFAULT_SPEAKER, SARVAM_MODELS } from "../_sarvam";
+import { DEFAULT_SPEAKER, SARVAM_MODELS } from "../_sarvam.js";
 
 export async function GET(): Promise<Response> {
   return Response.json(
