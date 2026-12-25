@@ -1,0 +1,588 @@
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import {
+  ArrowDownRight,
+  ArrowLeft,
+  ArrowRight,
+  BookMarked,
+  BookOpen,
+  Bookmark,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Compass,
+  Feather,
+  Flower2,
+  Home as HomeIcon,
+  Leaf,
+  LibraryBig,
+  Mic,
+  Moon,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Sprout,
+  Timer,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import { toast } from "sonner";
+import { useLocation } from "wouter";
+import BookCover from "@/components/readcompass/BookCover";
+import {
+  auditionReactions,
+  bookById,
+  books,
+  createInitialState,
+  getAdaptiveQuestion,
+  loadDemoState,
+  mockServices,
+  saveDemoState,
+  type Book,
+  type DemoState,
+} from "@/lib/readcompass";
+
+const HERO_IMAGE = "/manus-storage/public/async-images/GKrXHMQRJmWswneyObkiZi/image-1.webp";
+const AUDITION_IMAGE = "/manus-storage/public/async-images/GKrXHMQRJmWswneyObkiZi/image-2.webp";
+const INTEREST_OPTIONS = [
+  "People & connection",
+  "Ideas becoming action",
+  "The natural world",
+  "How we think",
+  "History & culture",
+  "Art & making",
+  "Everyday life",
+  "Questions without quick answers",
+];
+const REFLECTION_PROMPTS = [
+  "What stayed with you today?",
+  "What surprised you about an idea?",
+  "Where might this connect with your own life?",
+  "What would you like to understand next?",
+];
+
+function Logo({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="brand-lockup" onClick={onClick} aria-label="Page & Pause home">
+      <span className="brand-mark" aria-hidden="true">
+        <BookOpen size={18} strokeWidth={1.7} />
+        <span className="brand-pause"><i /><i /></span>
+      </span>
+      <span>Page <span className="brand-light">&amp; Pause</span></span>
+    </button>
+  );
+}
+
+function LeafLine({ className = "" }: { className?: string }) {
+  return (
+    <svg className={`leaf-line ${className}`} viewBox="0 0 160 120" fill="none" aria-hidden="true">
+      <path d="M23 108C64 87 86 57 126 14" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M49 86C39 62 25 55 9 53C12 69 24 82 49 86Z" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M77 58C69 37 73 24 88 9C96 26 93 43 77 58Z" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M101 37C109 20 124 15 145 17C137 34 122 40 101 37Z" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M48 86 32 59M77 58l10-31m14 10 29-18" stroke="currentColor" strokeWidth=".8" />
+    </svg>
+  );
+}
+
+function Header({
+  location,
+  go,
+  hasProfile,
+}: {
+  location: string;
+  go: (path: string) => void;
+  hasProfile: boolean;
+}) {
+  const navItems = [
+    { label: "Home", path: "/", icon: HomeIcon },
+    { label: "Discover", path: "/explore", icon: Compass },
+    { label: "Library", path: "/library", icon: LibraryBig },
+    { label: "Reflect", path: "/reflect", icon: Feather },
+    { label: "You", path: "/you", icon: Sprout },
+  ];
+  const activeFor = (path: string) => {
+    if (path === "/") return location === "/";
+    if (path === "/explore") return ["/explore", "/discover", "/portrait", "/garden"].includes(location) || location.startsWith("/books/") || location.startsWith("/audition/");
+    return location === path;
+  };
+  return (
+    <header className="app-header">
+      <div className="header-inner">
+        <Logo onClick={() => go("/")} />
+        <nav className="desktop-nav" aria-label="Main navigation">
+          {navItems.map((item) => (
+            <button
+              key={item.path}
+              className={`nav-link ${activeFor(item.path) ? "active" : ""}`}
+              onClick={() => go(item.path)}
+              aria-current={activeFor(item.path) ? "page" : undefined}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="header-actions">
+          <span className="quiet-status"><span /> A little space for yourself</span>
+          {hasProfile && (
+            <button className="avatar-button" onClick={() => go("/you")} aria-label="Open your reading journey">
+              <Sprout size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function MobileNav({ location, go }: { location: string; go: (path: string) => void }) {
+  const items = [
+    { label: "Home", path: "/", icon: HomeIcon },
+    { label: "Discover", path: "/explore", icon: Compass },
+    { label: "Library", path: "/library", icon: LibraryBig },
+    { label: "Reflect", path: "/reflect", icon: Feather },
+    { label: "You", path: "/you", icon: Sprout },
+  ];
+  const activeFor = (path: string) => path === "/" ? location === "/" : path === "/explore" ? ["/explore", "/discover", "/portrait", "/garden"].includes(location) || location.startsWith("/books/") || location.startsWith("/audition/") : path === location;
+  return (
+    <nav className="mobile-nav" aria-label="Mobile navigation">
+      {items.map(({ label, path, icon: Icon }) => (
+        <button key={path} className={activeFor(path) ? "active" : ""} onClick={() => go(path)} aria-current={activeFor(path) ? "page" : undefined}>
+          <Icon size={19} strokeWidth={activeFor(path) ? 2 : 1.7} />
+          <span>{label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function SectionLabel({ children, number }: { children: string; number?: string }) {
+  return <div className="section-label">{number && <span>{number}</span>}<span>{children}</span></div>;
+}
+
+function Landing({ go }: { go: (path: string) => void }) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <div className="landing-page">
+      <header className="landing-header">
+        <Logo onClick={() => go("/")} />
+        <div className="landing-header-note"><span className="tiny-sun">✳</span><span>SARVAM YEAR-END HACKATHON<small>READ MORE BOOKS · RESOLUTION 01</small></span></div>
+        <button className="text-link" onClick={() => go("/discover")}>Explore the idea <ArrowRight size={14} /></button>
+      </header>
+      <main>
+        <section className="hero-section">
+          <div className="hero-copy">
+            <span className="eyebrow"><span className="eyebrow-line" /> A reading life, your own</span>
+            <h1>What if your next favourite book <em>hasn't found you yet?</em></h1>
+            <p className="hero-subhead">Not the most popular book. Not someone else’s favourite. Yours.</p>
+            <p className="hero-description">Discover what makes you curious, explore books that resonate with you, and find your own reasons to read.</p>
+            <p className="hero-challenge-line">Read more when the next book feels like yours. Remember more when an idea finds a place in your life.</p>
+            <div className="hero-actions">
+              <button className="button-primary" onClick={() => go("/discover")}>Begin my journey <ArrowRight size={17} /></button>
+              <span className="gentle-note">No reading experience needed. Just bring yourself.</span>
+            </div>
+            <div className="hero-footnote"><span className="footnote-dot" /> Start anywhere. Skip anything. Change your mind whenever you like.</div>
+          </div>
+          <motion.div className="hero-visual" initial={reduceMotion ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .8, ease: "easeOut" }}>
+            <img src={HERO_IMAGE} alt="A quiet moment with a book in a sunlit independent bookstore" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = "/images/reading-fallback.jpg"; }} />
+            <div className="hero-photo-caption"><span>01 / THE INVITATION</span><span>Follow the thread that is yours</span></div>
+            <div className="hero-side-note">A small beginning<br /><em>is still a beginning.</em></div>
+          </motion.div>
+          <LeafLine className="hero-botanical" />
+        </section>
+        <section className="philosophy-section">
+          <div className="philosophy-heading">
+            <SectionLabel number="01">A different starting point</SectionLabel>
+            <h2>Begin with the person.<br /><em>Let the books follow.</em></h2>
+            <p>Most places start with what’s popular. We start with the questions already living in you.</p>
+          </div>
+          <div className="contrast-story">
+            <div className="contrast-column old-way">
+              <span className="contrast-index">THE USUAL WAY</span>
+              <p className="contrast-large">“Everyone says this is a must-read.”</p>
+              <div className="contrast-rule" />
+              <p className="contrast-small">A list made for everyone can leave you wondering if it’s right for anyone.</p>
+            </div>
+            <div className="contrast-arrow"><ArrowDownRight size={20} /></div>
+            <div className="contrast-column own-way">
+              <span className="contrast-index">YOUR WAY</span>
+              <p className="contrast-large">“What have <em>you</em> been wondering about?”</p>
+              <div className="contrast-rule" />
+              <p className="contrast-small">Start with your curiosity. Find the pages that meet it.</p>
+            </div>
+          </div>
+        </section>
+        <section className="invitation-strip">
+          <div className="invitation-mark"><Compass size={25} strokeWidth={1.4} /><span /></div>
+          <p>We’re not here to tell you what you <em>should</em> read.<br />We’re here to help you find out what you <em>want</em> to.</p>
+          <button className="text-link dark-link" onClick={() => go("/discover")}>Find your first thread <ArrowRight size={15} /></button>
+        </section>
+        <section className="resolution-section">
+          <div className="resolution-heading">
+            <SectionLabel number="RESOLUTION 01">Sarvam Year-End Hackathon · Read More Books</SectionLabel>
+            <h2>Read more.<br /><em>Remember what matters.</em></h2>
+            <p className="resolution-prompt">“Build something that helps people read more and remember it.”</p>
+          </div>
+          <div className="resolution-pillars">
+            <article><span>01 / FIND YOUR WAY IN</span><h3>More reading, less pressure.</h3><p>Begin with a real curiosity, then meet books that make you want to keep turning pages. A gentle rhythm helps reading find room in an ordinary day.</p></article>
+            <article><span>02 / LET IDEAS STAY</span><h3>Remember in your own words.</h3><p>Pause with what surprised you, connect it to your life, and keep the questions worth returning to. Reflection makes reading more than pages finished.</p></article>
+          </div>
+        </section>
+      </main>
+      <footer className="landing-footer"><span>Page &amp; Pause</span><span>Curiosity over popularity · Enjoyment over obligation</span><span>Sarvam Year-End Hackathon · Resolution 01</span></footer>
+    </div>
+  );
+}
+
+function Discovery({ state, update, go }: { state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
+  const [draft, setDraft] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [language, setLanguage] = useState("English");
+  const questionIndex = state.answers.length;
+  const questions = [
+    "Forget books for a moment. What is something about the world that you genuinely want to understand?",
+    getAdaptiveQuestion(state.answers[0]?.answer ?? ""),
+    "When you meet a new idea, what helps it stay with you?",
+    "What can sometimes make reading feel harder to begin or return to?",
+    "What amount of quiet reading time could feel kind to you on an ordinary day?",
+  ];
+  const suggestions = [
+    ["Why do people remember certain moments?", "How do places shape the way we live?", "How does the natural world fit together?"],
+    ["A story I heard", "Something I noticed", "An experience of my own"],
+    ["A vivid story", "A clear explanation", "A question to sit with"],
+    ["Finding the right book", "Finding a quiet moment", "Knowing where to start"],
+    ["Just a few minutes", "Around ten minutes", "Whenever the moment appears"],
+  ];
+  const activeQuestion = editing !== null ? state.answers[editing]?.question : questions[questionIndex];
+  useEffect(() => {
+    setDraft(editing !== null ? state.answers[editing]?.answer ?? "" : "");
+  }, [editing, questionIndex]);
+
+  const saveAnswer = async (answer: string) => {
+    if (!answer.trim() || loading) return;
+    if (editing !== null) {
+      const next = [...state.answers];
+      next[editing] = { ...next[editing], answer: answer.trim() };
+      update({ answers: next });
+      setEditing(null);
+      toast.success("Your thought has been updated.");
+      return;
+    }
+    setLoading(true);
+    await mockServices.acknowledgeDiscoveryTurn();
+    const nextAnswers = [...state.answers, { question: activeQuestion, answer: answer.trim() }];
+    if (nextAnswers.length >= questions.length) {
+      update({ answers: nextAnswers, profileComplete: true });
+      setLoading(false);
+      go("/portrait");
+      return;
+    }
+    update({ answers: nextAnswers });
+    setDraft("");
+    setLoading(false);
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void saveAnswer(draft);
+  };
+  const skip = () => void saveAnswer("I’d rather leave this open for now.");
+  const voiceNotice = () => toast.info("Voice is not connected in this demo. You can type in English, Telugu, Hindi, or any language you prefer.", { duration: 4500 });
+
+  return (
+    <main className="discovery-page page-frame">
+      <button className="back-link" onClick={() => go("/")}><ArrowLeft size={15} /> Back to the beginning</button>
+      <div className="discovery-topline"><SectionLabel number="01">A little conversation</SectionLabel><span className="demo-label"><span /> Demo mode · replies stay on this device</span></div>
+      <div className="discovery-layout">
+        <section className="discovery-main">
+          <div className="conversation-progress" aria-label={`Question ${Math.min(questionIndex + 1, 5)} of 5`}>
+            <span className="progress-caption">{editing !== null ? "Making a small change" : `A few gentle prompts · ${Math.min(questionIndex + 1, 5)} of 5`}</span>
+            <div className="progress-line"><span style={{ width: `${editing !== null ? (editing + 1) * 20 : Math.max(10, questionIndex * 20)}%` }} /></div>
+          </div>
+          <AnimatePresence mode="wait">
+            <motion.div key={`${editing ?? questionIndex}`} className="question-block" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: .24 }}>
+              <span className="question-icon"><Leaf size={19} /></span>
+              <h1>{activeQuestion}</h1>
+              <p className="question-aside">There’s no right answer. A fragment, a feeling, or a question is plenty.</p>
+            </motion.div>
+          </AnimatePresence>
+          <form className="answer-form" onSubmit={submit}>
+            <label htmlFor="discovery-answer" className="sr-only">Your response</label>
+            <textarea id="discovery-answer" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Start wherever your thoughts take you…" rows={4} maxLength={600} />
+            <div className="input-meta"><span>Write as much or as little as you like</span><span>{draft.length}/600</span></div>
+            <div className="answer-controls">
+              <div className="left-controls">
+                <label className="language-select"><span className="sr-only">Conversation language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}><option>English</option><option>తెలుగు</option><option>हिन्दी</option><option>Other language</option></select><ChevronDown size={13} /></label>
+                <button type="button" className="icon-text-button" onClick={voiceNotice}><Mic size={16} /> Voice <span className="not-connected">not connected</span></button>
+              </div>
+              <div className="right-controls">
+                <button type="button" className="skip-button" onClick={skip} disabled={loading}>Skip for now</button>
+                <button type="submit" className="button-primary button-send" disabled={!draft.trim() || loading}>{loading ? <span className="button-wait" /> : <>Continue <ArrowRight size={16} /></>}</button>
+              </div>
+            </div>
+          </form>
+          {editing === null && suggestions[questionIndex] && <div className="suggestion-area"><span className="suggestion-heading">If a starting point helps</span><div className="suggestions">{suggestions[questionIndex].map((suggestion) => <button key={suggestion} className="suggestion-chip" onClick={() => setDraft(suggestion)}>{suggestion}</button>)}</div></div>}
+          {editing !== null && <button className="text-link cancel-edit" onClick={() => setEditing(null)}>Leave it as it was</button>}
+        </section>
+        <aside className="conversation-aside-panel">
+          <div className="aside-illustration"><LeafLine /><span className="aside-sun">✳</span></div>
+          <p className="aside-quote">“You don’t have to know what you’re looking for yet.”</p>
+          <span className="aside-attribution">Just bring a little curiosity.</span>
+          {state.answers.length > 0 && <div className="previous-answers"><span className="suggestion-heading">Your thoughts so far</span>{state.answers.map((item, index) => <div className="previous-answer" key={`${index}-${item.question}`}><span>{item.question}</span><p>{item.answer}</p><button onClick={() => setEditing(index)} aria-label={`Edit answer ${index + 1}`}><Pencil size={12} /> Edit</button></div>)}</div>}
+          <div className="privacy-note"><span className="privacy-mark"><Check size={13} /></span><span>This is a demo. Your answers stay in this browser and you can clear them any time.</span></div>
+        </aside>
+      </div>
+    </main>
+  );
+}
+
+function CuriosityMap({ tags }: { tags: string[] }) {
+  const positions = [
+    { x: 64, y: 75 }, { x: 156, y: 42 }, { x: 225, y: 95 }, { x: 119, y: 150 },
+    { x: 250, y: 183 }, { x: 52, y: 207 }, { x: 181, y: 246 }, { x: 97, y: 264 },
+  ];
+  const shown = tags.length ? tags : ["A question", "A new direction", "A small beginning"];
+  return (
+    <svg className="curiosity-map" viewBox="0 0 300 310" role="img" aria-label="A growing map of connected interests">
+      <path d="M52 207C87 170 102 145 119 150S149 104 156 42M119 150c43-4 66-35 106-55m-106 55c42 30 77 34 131 33m-131-33c-22 38-35 72-67 57m15 0c39 31 72 38 129 39m-129-39 45 57" fill="none" stroke="#98a68c" strokeWidth="1.35" strokeLinecap="round" />
+      {positions.slice(0, Math.max(3, Math.min(shown.length, positions.length))).map((point, index) => <g key={index}><circle cx={point.x} cy={point.y} r={index === 0 ? 8 : 5.5} fill={index % 3 === 0 ? "#c58b52" : "#7b9278"} /><circle cx={point.x} cy={point.y} r={index === 0 ? 14 : 10} fill="none" stroke="#c7d0bf" strokeWidth=".8" /></g>)}
+      <text x="156" y="42" className="map-label">{shown[0] ?? "Curiosity"}</text>
+      <text x="222" y="105" className="map-label">{shown[1] ?? "Connection"}</text>
+      <text x="193" y="247" className="map-label">{shown[2] ?? "Possibility"}</text>
+      <path d="M208 23c8-13 19-13 23-2-8 7-15 7-23 2Zm6 0c-8-12-19-12-22-3 8 7 15 7 22 3Z" fill="#8a9b7f" opacity=".75" />
+    </svg>
+  );
+}
+
+function getPortraitTitle(state: DemoState) {
+  const first = (state.answers[0]?.answer ?? "").toLowerCase();
+  if (/tree|plant|nature|climate|ocean|animal|earth|garden|forest/.test(first)) return "The Living Observer";
+  if (/people|history|culture|community|society|story/.test(first)) return "The Human Thread-Finder";
+  return "The Curious Builder";
+}
+
+function Portrait({ state, update, go }: { state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [note, setNote] = useState(state.portraitNote);
+  const title = getPortraitTitle(state);
+  const toggleInterest = (tag: string) => {
+    const exists = state.interestTags.includes(tag);
+    update({ interestTags: exists ? state.interestTags.filter((x) => x !== tag) : [...state.interestTags, tag] });
+  };
+  return (
+    <main className="portrait-page page-frame">
+      <button className="back-link" onClick={() => go("/discover")}><ArrowLeft size={15} /> Back to your conversation</button>
+      <div className="discovery-topline"><SectionLabel number="02">A first reading portrait</SectionLabel><span className="demo-label"><span /> A starting point, not a label</span></div>
+      <div className="portrait-intro"><span className="portrait-overline"><Sparkles size={14} /> Here’s what we’ve discovered together</span><h1>{title}<span className="portrait-period">.</span></h1><p>{state.portraitNote}</p></div>
+      <div className="portrait-feature">
+        <div className="portrait-map-panel"><div className="map-heading"><span>YOUR LIVING CURIOSITY MAP</span><span>01 — GROWING</span></div><CuriosityMap tags={state.interestTags} /><div className="map-caption"><Leaf size={14} /><span>Your interests can shift and branch as you do.</span></div></div>
+        <div className="portrait-notes">
+          <div className="portrait-section-head"><span className="eyebrow">THE THREADS WE HEARD</span><button className="text-link" onClick={() => setEditing(true)}><Pencil size={13} /> Refine this</button></div>
+          <h2>Things that seem to draw you in</h2>
+          <div className="interest-list">{state.interestTags.map((tag) => <span className="interest-pill" key={tag}><span />{tag}</span>)}</div>
+          <div className="evidence-note"><span className="evidence-mark">“</span><div><span>From your own words</span><p>{state.answers[0]?.answer ? `“${state.answers[0].answer}”` : "You gave yourself permission to leave a question open."}</p></div></div>
+          <div className="portrait-observations"><div><span>HOW YOU MIGHT LIKE TO READ</span><p>Start with a story or a vivid example; leave room to pause and follow a thought.</p></div><div><span>A GENTLE FIRST STEP</span><p>Try a short chapter, essay, or a few pages at a time. No pace to keep up with.</p></div></div>
+        </div>
+      </div>
+      <div className="portrait-bottom"><p>This portrait is a living sketch, not a personality test. Keep what feels true; change what doesn’t.</p><button className="button-primary" onClick={() => go("/explore")}>See what might meet you here <ArrowRight size={16} /></button></div>
+      {editing && <div className="modal-backdrop" role="presentation" onClick={() => setEditing(false)}><section className="profile-modal" role="dialog" aria-modal="true" aria-labelledby="edit-portrait-title" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setEditing(false)} aria-label="Close"><X size={18} /></button><span className="eyebrow">YOUR READING PORTRAIT</span><h2 id="edit-portrait-title">Keep what feels like you.</h2><p className="modal-copy">These are possibilities, not boxes. Choose the threads you want to follow.</p><div className="interest-options">{INTEREST_OPTIONS.map((tag) => <button key={tag} className={state.interestTags.includes(tag) ? "selected" : ""} onClick={() => toggleInterest(tag)}><span>{state.interestTags.includes(tag) ? <Check size={12} /> : <Plus size={12} />}</span>{tag}</button>)}</div><label className="field-label" htmlFor="portrait-note">A note to yourself</label><textarea id="portrait-note" className="modal-textarea" value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={240} /><div className="modal-actions"><button className="text-link" onClick={() => setEditing(false)}>Cancel</button><button className="button-primary" onClick={() => { update({ portraitNote: note.trim() || createInitialState().portraitNote }); setEditing(false); toast.success("Your portrait has been refined."); }}>Save my changes <Check size={15} /></button></div></section></div>}
+    </main>
+  );
+}
+
+type ExploreProps = { state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void };
+function Explore({ state, update, go }: ExploreProps) {
+  const [shelf, setShelf] = useState<Book[]>(books);
+  const [loading, setLoading] = useState(true);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [showComparison, setShowComparison] = useState(false);
+  useEffect(() => { let alive = true; void mockServices.getBookShelf().then((items) => { if (alive) setShelf(items); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; }; }, []);
+  const toggleCompare = (id: string) => setCompareIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length >= 3 ? (toast.info("Compare up to three books at a time."), current) : [...current, id]);
+  const saved = (id: string) => state.savedBookIds.includes(id);
+  const toggleSave = (id: string) => update({ savedBookIds: saved(id) ? state.savedBookIds.filter((x) => x !== id) : [...state.savedBookIds, id] });
+  const grouped = useMemo(() => {
+    const entries = [
+      { title: "For the questions you haven't asked yet", note: "A gentle doorway into living systems and the ties between us.", ids: ["braiding-sweetgrass", "hidden-life-of-trees"] },
+      { title: "For the things you want to build", note: "Small invitations to follow an idea toward something real.", ids: ["creative-act", "art-of-noticing"] },
+      { title: "A little outside your usual world", note: "A different angle on attention, time, and the days we have.", ids: ["four-thousand-weeks", "hidden-life-of-trees"] },
+    ];
+    return entries.map((entry) => ({ ...entry, items: entry.ids.map((id) => shelf.find((book) => book.id === id)).filter((book): book is Book => Boolean(book)) }));
+  }, [shelf]);
+  return (
+    <main className="explore-page page-frame">
+      <div className="shop-top"><div><SectionLabel number="03">A small, personal bookshop</SectionLabel><h1>Follow what <em>tugs at you.</em></h1><p>These are possibilities, not prescriptions. Wander a little; keep what speaks to you.</p></div><button className="profile-peek" onClick={() => go("/portrait")}><span><Sparkles size={14} /> YOUR THREADS</span><b>{state.interestTags.slice(0, 2).join(" · ") || "A curiosity, still unfolding"}</b><span className="profile-peek-link">Revisit your portrait <ArrowRight size={13} /></span></button></div>
+      <div className="shelf-note"><span className="shelf-leaf"><Leaf size={17} /></span><p>We brought a few books toward your curiosity.<br /><span>Not a ranking. Just somewhere to begin.</span></p><span className="shelf-count">{shelf.length} <small>thoughtful starts</small></span></div>
+      {loading ? <div className="loading-shelf"><span className="button-wait" /> Gathering a few possibilities…</div> : <>
+        {compareIds.length > 0 && <div className="compare-tray"><div><span className="eyebrow">A CLOSER LOOK</span><p>{compareIds.length} of up to 3 selected to compare</p></div><div className="compare-titles">{compareIds.map((id) => <span key={id}>{bookById(id).title}<button aria-label={`Remove ${bookById(id).title} from comparison`} onClick={() => toggleCompare(id)}><X size={12} /></button></span>)}</div>{compareIds.length >= 2 && <button className="button-dark-outline" onClick={() => setShowComparison((value) => !value)}>{showComparison ? "Close comparison" : "Compare these"} <ArrowRight size={15} /></button>}</div>}
+        {showComparison && compareIds.length >= 2 && <section className="comparison-panel" aria-label="Book comparison"><div className="comparison-heading"><div><span className="eyebrow">SIDE BY SIDE</span><h2>Different doors, different rooms.</h2></div><button className="modal-close" onClick={() => setShowComparison(false)} aria-label="Close comparison"><X size={17} /></button></div><div className="comparison-columns">{compareIds.map((id) => { const book = bookById(id); return <article className="comparison-column" key={id}><BookCover book={book} /><h3>{book.title}</h3><span className="continue-author">{book.author}</span><div><span className="eyebrow">THE READING FEEL</span><p>{book.experience}</p></div><div><span className="eyebrow">A CAVEAT TO CONSIDER</span><p>{book.caveat}</p></div><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Meet this book <ArrowRight size={13} /></button></article>; })}</div></section>}
+        {grouped.map((group, groupIndex) => <section className="shelf-section" key={group.title}><div className="shelf-heading"><div><span className="shelf-index">{String(groupIndex + 1).padStart(2, "0")} / A DIRECTION</span><h2>{group.title}</h2><p>{group.note}</p></div><span className="shelf-flourish"><Leaf size={17} /></span></div><div className="book-row">{group.items.map((book) => <BookCard key={`${group.title}-${book.id}`} book={book} saved={saved(book.id)} compared={compareIds.includes(book.id)} onOpen={() => go(`/books/${book.id}`)} onSave={() => toggleSave(book.id)} onCompare={() => toggleCompare(book.id)} />)}</div></section>)}
+        <section className="wild-card"><div className="wild-mark"><Sprout size={24} /></div><div><span className="eyebrow">A DIFFERENT KIND OF DISCOVERY</span><h2>Something not quite like you expected.</h2><p>Try a topic a little beyond the threads you already know. Curiosity can grow sideways.</p></div><button className="text-link" onClick={() => { go("/books/art-of-noticing"); }}>Take a small detour <ArrowRight size={15} /></button></section>
+      </>}
+      <p className="sample-disclaimer">Sample book details are editorial demo content. Covers are linked by ISBN where available; no authorized book excerpts or live recommendation service are connected in this demo.</p>
+    </main>
+  );
+}
+
+function BookCard({ book, saved, compared, onOpen, onSave, onCompare }: { book: Book; saved: boolean; compared: boolean; onOpen: () => void; onSave: () => void; onCompare: () => void }) {
+  return (
+    <article className="book-card">
+      <button className="book-cover-button" onClick={onOpen} aria-label={`View details for ${book.title}`}><BookCover book={book} /></button>
+      <div className="book-card-copy"><span className="book-card-author">{book.author}</span><button className="book-title-button" onClick={onOpen}>{book.title}</button><p>{book.resonates}</p><div className="book-card-meta"><span>{book.form.split(" · ")[0]}</span><span>{book.complexity.split(";")[0]}</span></div><div className="book-card-actions"><button className="text-link" onClick={onOpen}>Meet this book <ArrowRight size={13} /></button><button className={`save-icon ${saved ? "saved" : ""}`} onClick={onSave} aria-label={saved ? `Remove ${book.title} from library` : `Save ${book.title} to library`}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}</button></div><button className={`compare-toggle ${compared ? "selected" : ""}`} onClick={onCompare}>{compared ? <Check size={12} /> : <Plus size={12} />} {compared ? "Selected to compare" : "Compare"}</button></div>
+    </article>
+  );
+}
+
+function BookDetail({ book, state, update, go }: { book: Book; state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
+  const saved = state.savedBookIds.includes(book.id);
+  return (
+    <main className="book-detail-page page-frame">
+      <button className="back-link" onClick={() => go("/explore")}><ArrowLeft size={15} /> Back to the bookshop</button>
+      <div className="detail-layout"><div className="detail-cover-wrap"><BookCover book={book} className="detail-cover" /><span className="cover-caption">A possibility to explore</span></div><div className="detail-copy"><span className="eyebrow">{book.shelf}</span><h1>{book.title}</h1><p className="detail-author">by {book.author} <span>·</span> {book.year}</p><p className="detail-intro">{book.description}</p><div className="metadata-line"><span>{book.form}</span><span>{book.complexity.split(";")[0]}</span></div><div className="detail-main-actions"><button className="button-primary" onClick={() => go(`/audition/${book.id}`)}>Try a Book Audition <ArrowRight size={16} /></button><button className={`save-detail ${saved ? "saved" : ""}`} onClick={() => update({ savedBookIds: saved ? state.savedBookIds.filter((id) => id !== book.id) : [...state.savedBookIds, book.id] })}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}{saved ? "In your library" : "Save for later"}</button></div><span className="metadata-honesty">Details are demo editorial notes. An authorized publisher preview is not connected here.</span></div></div>
+      <div className="detail-reading-notes"><section><span className="eyebrow">WHY THIS MIGHT SPEAK TO YOU</span><p>{book.resonates}</p></section><section><span className="eyebrow">WHAT READING IT FEELS LIKE</span><p>{book.experience}</p></section><section><span className="eyebrow">A THOUGHTFUL CAVEAT</span><p>{book.caveat}</p></section><section className="detail-question"><span className="eyebrow">A QUESTION WORTH KEEPING</span><p>“{book.question}”</p><button className="text-link" onClick={() => go("/reflect")}>Carry this to Reflection Studio <ArrowRight size={14} /></button></section></div>
+    </main>
+  );
+}
+
+function Audition({ book, state, update, go }: { book: Book; state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
+  const [reaction, setReaction] = useState(state.feedback[book.id] ?? "");
+  const [note, setNote] = useState("");
+  const [fontScale, setFontScale] = useState(1);
+  const [warm, setWarm] = useState(false);
+  const choose = (value: string) => {
+    setReaction(value);
+    update({ feedback: { ...state.feedback, [book.id]: value } });
+    toast.success("Your reaction is a useful discovery. No book is a wrong fit.");
+  };
+  return (
+    <main className={`audition-page page-frame ${warm ? "audition-warm" : ""}`}>
+      <button className="back-link" onClick={() => go(`/books/${book.id}`)}><ArrowLeft size={15} /> Back to {book.title}</button>
+      <div className="discovery-topline"><SectionLabel number="04">Book Audition</SectionLabel><span className="demo-label"><span /> Original description · not a book excerpt</span></div>
+      <div className="audition-heading"><div><span className="eyebrow">A QUIET FIRST IMPRESSION</span><h1>Spend a moment<br />with <em>{book.title}.</em></h1></div><div className="audition-tools"><button onClick={() => setFontScale((value) => value >= 1.2 ? .9 : +(value + .1).toFixed(1))} aria-label="Adjust text size">Aa <span>Text size</span></button><button onClick={() => setWarm((value) => !value)} aria-pressed={warm} aria-label="Toggle warm reading theme"><Moon size={15} /> <span>Warm page</span></button></div></div>
+      <div className="audition-reading-surface" style={{ "--reader-scale": fontScale } as CSSProperties}>
+        <img src={AUDITION_IMAGE} alt="A book and tea on a sunlit reading table" className="audition-photo" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = "/images/book-audition-fallback.jpg"; }} />
+        <div className="audition-text"><span className="eyebrow">AN ORIGINAL ORIENTATION — NOT EXCERPTED TEXT</span><h2>{book.title}</h2><p className="audition-byline">A few thoughts on the kind of reading experience this book offers</p><div className="reader-rule" /><p>{book.description}</p><p>{book.experience}</p><p className="reader-note">This demo does not reproduce the book’s text. An authorized publisher preview can be added when available.</p><div className="reader-footer"><span>Take your time</span><span>01 / 01 · orientation</span></div></div>
+      </div>
+      <section className="reaction-section"><div className="reaction-heading"><div><span className="eyebrow">WHEN YOU’RE READY</span><h2>How did that experience feel?</h2><p>There’s no wrong reaction—even “not today” helps you find your way.</p></div><button className="icon-text-button" onClick={() => toast.info("Voice input is not connected yet. You can share your reaction below.")}><Mic size={15} /> Speak instead <span className="not-connected">demo</span></button></div><div className="reaction-options">{auditionReactions.map((option) => <button key={option} className={reaction === option ? "selected" : ""} onClick={() => choose(option)}>{reaction === option && <Check size={13} />}{option}</button>)}</div><label htmlFor="audition-note" className="field-label">Anything else you noticed? <span>optional</span></label><textarea id="audition-note" className="reflection-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="A word, a feeling, a question…" rows={3} /><div className="reaction-actions"><button className="text-link" onClick={() => go("/explore")}>Try another direction <ArrowRight size={14} /></button><button className="button-primary" onClick={() => { if (!state.savedBookIds.includes(book.id)) update({ savedBookIds: [...state.savedBookIds, book.id] }); if (note.trim()) update({ reflections: [{ id: crypto.randomUUID(), text: note.trim(), bookId: book.id, createdAt: new Date().toISOString() }, ...state.reflections] }); toast.success("The book is waiting in your library whenever you are."); go("/library"); }}>Keep this possibility <Bookmark size={15} /></button></div></section>
+    </main>
+  );
+}
+
+function SanctuaryHome({ state, update, go }: ExploreProps) {
+  const currentBook = bookById(state.currentBookId);
+  const goalProgress = Math.min(100, Math.round((state.dailyMinutes / Math.max(1, state.dailyGoalMinutes)) * 100));
+  return (
+    <main className="sanctuary-page page-frame">
+      <div className="sanctuary-greeting"><div><span className="eyebrow"><span className="eyebrow-line" /> YOUR READING SANCTUARY</span><h1>Where will your curiosity<br /><em>take you today?</em></h1><p>A little time, whenever it feels right.</p></div><div className="date-note"><span className="tiny-sun">✳</span><span>Make yourself at home.</span></div></div>
+      <div className="home-editorial-grid"><section className="continue-reading"><div className="continue-header"><SectionLabel number="TODAY">A quiet invitation</SectionLabel><span className="gentle-status"><span /> Whenever you’re ready</span></div><div className="continue-book"><BookCover book={currentBook} /><div><span className="eyebrow">A BOOK YOU’RE EXPLORING</span><h2>{currentBook.title}</h2><p className="continue-author">{currentBook.author}</p><p className="continue-note">{currentBook.experience}</p><div className="reading-progress-label"><span>Where you left off</span><span>{state.readingProgress}%</span></div><div className="reading-progress-bar"><span style={{ width: `${state.readingProgress}%` }} /></div><button className="text-link" onClick={() => go(`/audition/${currentBook.id}`)}>Return to this book <ArrowRight size={14} /></button></div></div></section>
+        <section className="daily-garden"><div className="daily-heading"><SectionLabel number="A GENTLE RHYTHM">Your reading garden</SectionLabel><Sprout size={18} /></div><div className="garden-growth"><div className="garden-stem"><span /><span /><span /></div><div><span className="daily-amount">{state.dailyMinutes}<small> / {state.dailyGoalMinutes} min</small></span><p>Today, at your own pace.</p></div></div><div className="reading-progress-bar goal-bar"><span style={{ width: `${goalProgress}%` }} /></div><button className="text-link" onClick={() => go("/you")}>See your reading journey <ArrowRight size={14} /></button></section></div>
+      <div className="home-lower-grid"><section className="home-discovery-prompt"><span className="eyebrow">A THREAD TO FOLLOW</span><h2>“{state.answers[0]?.answer ? state.answers[0].answer : "What have you been quietly curious about?"}”</h2><p>Your reading portrait is a sketch that can keep changing.</p><div className="home-thread-tags">{state.interestTags.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div><button className="text-link" onClick={() => go("/portrait")}>Revisit your portrait <ArrowRight size={14} /></button></section><section className="home-new-path"><div className="new-path-mark"><Compass size={24} /></div><span className="eyebrow">A DIFFERENT DIRECTION</span><h2>A question you haven’t asked yet.</h2><p>Find something new—or explore a little outside the paths you know.</p><button className="button-dark-outline" onClick={() => go("/explore")}>Wander the bookshop <ArrowRight size={14} /></button></section></div>
+      <section className="recent-reflections"><div><SectionLabel number="A MOMENT TO KEEP">Recent reflections</SectionLabel><h2>Ideas that stayed with you.</h2></div>{state.reflections.length ? <div className="recent-reflection-list">{state.reflections.slice(0, 2).map((item) => <p key={item.id}>“{item.text}” <span>{item.bookId ? bookById(item.bookId).title : "A thought of your own"}</span></p>)}</div> : <button className="text-link" onClick={() => go("/reflect")}>Leave yourself a thought <ArrowRight size={14} /></button>}</section>
+    </main>
+  );
+}
+
+function Library({ state, update, go }: ExploreProps) {
+  const saved = books.filter((book) => state.savedBookIds.includes(book.id));
+  return (
+    <main className="library-page page-frame"><div className="page-heading-row"><div><SectionLabel number="05">Your personal shelves</SectionLabel><h1>A place for <em>possibilities.</em></h1><p>Books can wait here until you feel like meeting them.</p></div><span className="library-count"><BookMarked size={17} /> {saved.length} {saved.length === 1 ? "book" : "books"}</span></div>
+      {saved.length ? <div className="library-shelf">{saved.map((book) => <article className="library-book" key={book.id}><button className="library-cover-button" onClick={() => go(`/books/${book.id}`)}><BookCover book={book} /></button><div className="library-book-copy"><span className="eyebrow">{book.shelf}</span><h2>{book.title}</h2><p className="continue-author">{book.author}</p><p>{book.resonates}</p><div className="library-book-actions"><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Get to know it <ArrowRight size={14} /></button><button className="text-link muted-action" onClick={() => go(`/audition/${book.id}`)}>Book Audition <ArrowRight size={13} /></button><button className="remove-saved" onClick={() => { update({ savedBookIds: state.savedBookIds.filter((id) => id !== book.id) }); toast("Removed from your shelves."); }}><Trash2 size={14} /> Remove</button></div></div></article>)}</div> : <div className="empty-shelf"><div className="empty-mark"><BookOpen size={27} /></div><span className="eyebrow">AN OPEN PAGE</span><h2>Your shelves are ready when you are.</h2><p>Explore a few thoughtful possibilities, then save the ones you’d like to return to. Nothing needs to be decided today.</p><button className="button-primary" onClick={() => go("/explore")}>Explore a little <ArrowRight size={15} /></button></div>}
+    </main>
+  );
+}
+
+function ReflectionStudio({ state, update }: { state: DemoState; update: (partial: Partial<DemoState>) => void }) {
+  const [draft, setDraft] = useState("");
+  const [selectedBook, setSelectedBook] = useState("");
+  const [language, setLanguage] = useState("English");
+  const addReflection = () => {
+    if (!draft.trim()) return;
+    const reflection = { id: crypto.randomUUID(), text: draft.trim(), bookId: selectedBook || undefined, createdAt: new Date().toISOString() };
+    update({ reflections: [reflection, ...state.reflections] });
+    setDraft("");
+    toast.success("A thought worth keeping, saved here.");
+  };
+  return (
+    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>This is a place to notice what you think—not to prove what you remember.</p></div><div className="reflection-voice-orb"><span /><Mic size={19} /></div></div><div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span>{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Just for you, on this device</span><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}><option>English</option><option>తెలుగు</option><option>हिन्दी</option><option>Other language</option></select><ChevronDown size={13} /></label></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><div className="reflection-editor-footer"><button className="icon-text-button" onClick={() => toast.info("Voice reflection is not connected yet. Type naturally in any language.")}><Mic size={16} /> Speak your thought <span className="not-connected">not connected</span></button><button className="button-primary" disabled={!draft.trim()} onClick={addReflection}>Keep this thought <ArrowRight size={15} /></button></div></div><div className="reflection-honesty"><Sparkles size={15} /><p>Any follow-up suggestions in this demo are prompts for your own reflection—not a live AI interpretation of a book.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Your reflections</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><span>{state.reflections.length} saved</span></div>{state.reflections.length ? <div className="reflection-list">{state.reflections.map((entry) => <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId).title : "Your own thought"}</span></div><p>{entry.text}</p><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></article>)}</div> : <p className="empty-reflections">Your first reflection can be as small as one sentence.</p>}</section></main>
+  );
+}
+
+function ReadingTimer({ book, onFinish }: { book: Book; onFinish: (minutes: number) => void }) {
+  const [running, setRunning] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [running]);
+  const finish = () => {
+    if (!seconds) { toast.info("Start the timer when you begin. You can also log time from a physical book."); return; }
+    const minutes = Math.max(1, Math.round(seconds / 60));
+    onFinish(minutes);
+    setSeconds(0);
+    setRunning(false);
+  };
+  const display = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  return <div className="timer-card"><div className="timer-top"><span className="eyebrow">A LITTLE TIME FOR YOURSELF</span><Timer size={17} /></div><p className="timer-book">Reading <em>{book.title}</em></p><div className="timer-display" aria-live="polite">{display}</div><div className="timer-actions"><button className="button-primary" onClick={() => setRunning((value) => !value)}>{running ? <><Pause size={15} /> Pause</> : <><Play size={15} /> {seconds ? "Continue" : "Begin a session"}</>}</button><button className="text-link" onClick={finish}>Finish & keep a note <ArrowRight size={13} /></button></div><span className="timer-note">Reading can be from a print book, ebook, or anywhere you enjoy it.</span></div>;
+}
+
+function Journey({ state, update, go }: ExploreProps) {
+  const currentBook = bookById(state.currentBookId);
+  const logSession = (minutes: number) => {
+    const session = { id: crypto.randomUUID(), minutes, bookId: currentBook.id, createdAt: new Date().toISOString() };
+    update({ sessions: [session, ...state.sessions], dailyMinutes: state.dailyMinutes + minutes, readingProgress: Math.min(100, state.readingProgress + Math.max(1, Math.round(minutes * .55))) });
+    toast.success(`${minutes} quiet ${minutes === 1 ? "minute" : "minutes"} saved. Your garden keeps growing.`);
+  };
+  const days = ["M", "T", "W", "T", "F", "S", "S"];
+  const weekBars = days.map((day, index) => {
+    const date = new Date();
+    const shift = (date.getDay() + 6) % 7;
+    date.setDate(date.getDate() - shift + index);
+    const key = date.toDateString();
+    const minutes = state.sessions.filter((session) => new Date(session.createdAt).toDateString() === key).reduce((sum, session) => sum + session.minutes, 0);
+    return { day, minutes, today: date.toDateString() === new Date().toDateString() };
+  });
+  const goalPercentage = Math.min(100, Math.round((state.dailyMinutes / Math.max(1, state.dailyGoalMinutes)) * 100));
+  return <main className="journey-page page-frame"><div className="page-heading-row"><div><SectionLabel number="07">Your reading journey</SectionLabel><h1>A rhythm, <em>not a race.</em></h1><p>Whenever you’re ready, your book is waiting.</p></div><button className="text-link" onClick={() => go("/garden")}>Visit your Knowledge Garden <ArrowRight size={14} /></button></div><div className="journey-grid"><section className="timer-area"><ReadingTimer book={currentBook} onFinish={logSession} /><div className="gentle-goal"><div><span className="eyebrow">TODAY’S GENTLE GOAL</span><h2>{state.dailyGoalMinutes} minutes, if it feels right.</h2><p>You’ve spent {state.dailyMinutes} minutes with a book today. There’s no catching up to do.</p></div><div className="goal-ring" style={{ "--goal": `${goalPercentage * 3.6}deg` } as CSSProperties}><span>{goalPercentage}<small>%</small></span></div></div><div className="goal-adjust"><span>A comfortable daily invitation</span><div><button onClick={() => update({ dailyGoalMinutes: Math.max(5, state.dailyGoalMinutes - 5) })} aria-label="Reduce daily reading goal">−</button><span>{state.dailyGoalMinutes} min</span><button onClick={() => update({ dailyGoalMinutes: Math.min(60, state.dailyGoalMinutes + 5) })} aria-label="Increase daily reading goal">+</button></div></div></section><section className="week-panel"><div className="week-panel-heading"><SectionLabel number="A WEEK AT YOUR PACE">Reading, gently</SectionLabel><Leaf size={18} /></div><div className="week-bars" role="img" aria-label="Reading activity for the current week">{weekBars.map((item, index) => <div className={`week-day ${item.today ? "today" : ""}`} key={index}><div className="week-bar-track"><span style={{ height: `${item.minutes ? Math.min(100, Math.max(8, item.minutes * 9)) : 0}%` }} /></div><span>{item.day}</span></div>)}</div><p className="week-caption">A small moment counts. A quiet week is still yours.</p><div className="week-total"><span>{state.sessions.reduce((sum, session) => sum + session.minutes, 0)}</span><p>minutes shared with books<br /><small>since you began exploring</small></p></div><div className="session-history"><span className="eyebrow">RECENT MOMENTS</span>{state.sessions.slice(0, 3).length ? state.sessions.slice(0, 3).map((session) => <div className="session-row" key={session.id}><span><BookOpen size={14} />{bookById(session.bookId).title}</span><b>{session.minutes} min</b></div>) : <p>Nothing to log until you feel like reading.</p>}</div></section></div><div className="journey-encouragement"><Sprout size={18} /><p>“{state.dailyMinutes ? "A moment of attention is a real beginning." : "Whenever you’re ready, your book is waiting."}”</p><span>There’s no streak to lose.</span></div></main>;
+}
+
+function YouPage({ state, update, go }: ExploreProps) {
+  const currentBook = bookById(state.currentBookId);
+  return <main className="you-page page-frame"><div className="you-heading"><span className="eyebrow"><span className="eyebrow-line" /> A space to make your own</span><h1>Your reading life,<br /><em>still unfolding.</em></h1><p>Your curiosity has room to change here.</p></div><div className="you-profile"><div className="you-profile-mark"><Sprout size={30} strokeWidth={1.3} /></div><div><span className="eyebrow">YOUR CURRENT READING PORTRAIT</span><h2>{getPortraitTitle(state)}</h2><p>{state.portraitNote}</p><div className="interest-list">{state.interestTags.slice(0, 4).map((tag) => <span className="interest-pill" key={tag}><span />{tag}</span>)}</div></div><button className="text-link" onClick={() => go("/portrait")}>Refine your portrait <ArrowRight size={14} /></button></div><div className="you-sections"><section className="you-book-section"><SectionLabel number="YOUR CURRENT BOOK">A page to return to</SectionLabel><div className="you-book-row"><BookCover book={currentBook} /><div><h3>{currentBook.title}</h3><p>{currentBook.author}</p><span>{state.readingProgress}% of your reading journey</span></div><button className="text-link" onClick={() => go(`/audition/${currentBook.id}`)}>Continue <ArrowRight size={14} /></button></div></section><section className="you-settings"><SectionLabel number="YOUR PREFERENCES">Make it comfortable</SectionLabel><div className="setting-row"><div><b>Gentle reminders</b><span>Optional invitations, never streak notices.</span></div><button className={`switch-control ${state.remindersEnabled ? "on" : ""}`} role="switch" aria-checked={state.remindersEnabled} onClick={() => update({ remindersEnabled: !state.remindersEnabled })}><span /></button></div><div className="setting-row"><div><b>Warm reading page</b><span>A softer parchment tone for quieter hours.</span></div><button className={`switch-control ${state.warmMode ? "on" : ""}`} role="switch" aria-checked={state.warmMode} onClick={() => update({ warmMode: !state.warmMode })}><span /></button></div><div className="account-note"><span className="privacy-mark"><Check size={13} /></span><p>Your demo journey is saved only in this browser. No account needed; you can reset it below.</p></div></section></div><div className="you-bottom-links"><button className="text-link" onClick={() => go("/garden")}><Sprout size={15} /> Explore your Knowledge Garden <ArrowRight size={14} /></button><button className="text-link reset-link" onClick={() => { if (window.confirm("Clear this browser’s Page & Pause demo journey? This removes saved answers, books, sessions, and reflections.")) { update(createInitialState()); go("/"); toast("Your demo journey has been cleared."); } }}><RotateCcw size={14} /> Clear demo journey</button></div></main>;
+}
+
+function KnowledgeGarden({ state, go }: { state: DemoState; go: (path: string) => void }) {
+  const center = state.interestTags[0] ?? "Curiosity";
+  const branches = state.interestTags.slice(1, 5);
+  return <main className="knowledge-page page-frame"><button className="back-link" onClick={() => go("/you")}><ArrowLeft size={15} /> Back to your reading journey</button><div className="knowledge-heading"><SectionLabel number="08">Your Knowledge Garden</SectionLabel><h1>An idea can <em>grow roots.</em></h1><p>A small map of interests and thoughts you’ve gathered. Nothing here needs to be complete.</p></div><div className="knowledge-map-wrap"><div className="knowledge-root"><span className="root-halo"><Sprout size={24} /></span><b>{center}</b><small>where this began</small></div><div className="knowledge-branches">{branches.length ? branches.map((tag, index) => <div className={`knowledge-branch branch-${index}`} key={tag}><span className="branch-dot"><Leaf size={13} /></span><b>{tag}</b><small>{index === 0 ? "An open question" : index === 1 ? "A thought to explore" : "A possible connection"}</small></div>) : <div className="knowledge-branch branch-0"><span className="branch-dot"><Leaf size={13} /></span><b>A new interest</b><small>Your garden grows as you explore.</small></div>}<div className="knowledge-branch branch-reflections"><span className="branch-dot reflection-dot"><Feather size={13} /></span><b>{state.reflections.length ? `${state.reflections.length} reflection${state.reflections.length === 1 ? "" : "s"}` : "Space for a reflection"}</b><small>{state.reflections[0]?.text?.slice(0, 62) || "What stays with you can take root here."}</small></div></div><LeafLine className="knowledge-botanical" /></div><div className="knowledge-foot"><p>These connections are a gentle visual aid, not a verified summary of any book.</p><button className="button-primary" onClick={() => go("/reflect")}>Add a thought <ArrowRight size={14} /></button><button className="text-link" onClick={() => go("/explore")}>Find another thread <ArrowRight size={14} /></button></div></main>;
+}
+
+export default function Home() {
+  const [state, setState] = useState<DemoState>(() => loadDemoState());
+  const [location, setLocation] = useLocation();
+  useEffect(() => { saveDemoState(state); document.documentElement.classList.toggle("warm-reader", state.warmMode); }, [state]);
+  const go = (path: string) => { setLocation(path); window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
+  const update = (partial: Partial<DemoState>) => setState((previous) => ({ ...previous, ...partial }));
+  const dynamicBookMatch = location.match(/^\/(?:books|audition)\/([^/]+)/);
+  const dynamicBook = dynamicBookMatch ? bookById(decodeURIComponent(dynamicBookMatch[1])) : null;
+  const landing = location === "/" && !state.profileComplete;
+  const mainContent = (() => {
+    if (landing) return <Landing go={go} />;
+    if (location === "/discover" && !state.profileComplete) return <Discovery state={state} update={update} go={go} />;
+    if (location === "/discover" && state.profileComplete) return <Explore state={state} update={update} go={go} />;
+    if (location === "/portrait") return state.profileComplete ? <Portrait state={state} update={update} go={go} /> : <Discovery state={state} update={update} go={go} />;
+    if (location === "/explore") return state.profileComplete ? <Explore state={state} update={update} go={go} /> : <Discovery state={state} update={update} go={go} />;
+    if (location.startsWith("/books/") && dynamicBook) return <BookDetail book={dynamicBook} state={state} update={update} go={go} />;
+    if (location.startsWith("/audition/") && dynamicBook) return <Audition book={dynamicBook} state={state} update={update} go={go} />;
+    if (location === "/library") return <Library state={state} update={update} go={go} />;
+    if (location === "/reflect") return <ReflectionStudio state={state} update={update} />;
+    if (location === "/you") return <YouPage state={state} update={update} go={go} />;
+    if (location === "/garden") return <KnowledgeGarden state={state} go={go} />;
+    return <SanctuaryHome state={state} update={update} go={go} />;
+  })();
+  if (landing) return <Landing go={go} />;
+  return <div className="app-shell"><Header location={location} go={go} hasProfile={state.profileComplete} /><AnimatePresence mode="wait"><motion.div key={location} className="route-content" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: .2 }}>{mainContent}</motion.div></AnimatePresence><footer className="app-footer"><span>Page &amp; Pause <span>·</span> a reading life, your own</span><button onClick={() => go("/discover")}>Return to your curiosity <ArrowRight size={13} /></button></footer><MobileNav location={location} go={go} /></div>;
+}
