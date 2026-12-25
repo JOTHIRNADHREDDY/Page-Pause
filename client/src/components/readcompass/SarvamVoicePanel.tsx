@@ -36,6 +36,8 @@ type SarvamVoicePanelProps = {
   useDictate?: boolean;
   dictateReference?: string;
   enablePrism?: boolean;
+  leadingAction?: React.ReactNode;
+  trailingAction?: React.ReactNode;
 };
 
 type StageStatus = "idle" | "recording" | "processing" | "ready" | "error";
@@ -46,12 +48,14 @@ export default function SarvamVoicePanel({
   textDraft,
   onTranscript,
   context,
-  voiceLabel = "Speak with Sarvam",
-  askLabel = "Ask Sarvam 105B",
+  voiceLabel = "Speak",
+  askLabel = "Ask AI",
   compact = false,
   useDictate = false,
   dictateReference,
   enablePrism = false,
+  leadingAction,
+  trailingAction,
 }: SarvamVoicePanelProps) {
   const [status, setStatus] = useState<StageStatus>("idle");
   const [seconds, setSeconds] = useState(0);
@@ -305,44 +309,52 @@ export default function SarvamVoicePanel({
   return (
     <div className={`sarvam-panel ${compact ? "sarvam-compact" : ""}`}>
       <div className="sarvam-controls">
-        <button
-          type="button"
-          className={`sarvam-mic-button ${status === "recording" ? "recording" : ""}`}
-          onClick={status === "recording" ? stopRecording : () => void startRecording()}
-          disabled={status === "processing"}
-          aria-pressed={status === "recording"}
-        >
-          {status === "recording" ? (
-            <>
-              <Square size={13} /> Stop · 0:{String(seconds).padStart(2, "0")}
-            </>
-          ) : (
-            <>
-              <Mic size={15} /> {voiceLabel}
-            </>
-          )}
-        </button>
+        <div className="sarvam-control-group">
+          <button
+            type="button"
+            className={`sarvam-mic-button ${status === "recording" ? "recording" : ""}`}
+            onClick={status === "recording" ? stopRecording : () => void startRecording()}
+            disabled={status === "processing"}
+            aria-pressed={status === "recording"}
+          >
+            {status === "recording" ? (
+              <>
+                <Square size={13} /> Stop · 0:{String(seconds).padStart(2, "0")}
+              </>
+            ) : (
+              <>
+                <Mic size={14} /> {voiceLabel}
+              </>
+            )}
+          </button>
 
-        <button
-          type="button"
-          className="sarvam-ask-button"
-          onClick={handleAskText}
-          disabled={status === "recording" || status === "processing" || !textDraft.trim()}
-        >
-          {status === "processing" ? (
-            <>
-              <span className="button-wait" /> Thinking…
-            </>
-          ) : (
-            <>
-              <Sparkles size={14} /> {askLabel}
-            </>
-          )}
-        </button>
+          {leadingAction}
 
-        <span className="sarvam-badge">
-          <span className="sarvam-dot" /> Live · {useDictate ? "Dictate + 105B" : "Sarvam AI"}
-        </span>
+          <button
+            type="button"
+            className="sarvam-ask-button"
+            onClick={handleAskText}
+            disabled={status === "recording" || status === "processing" || !textDraft.trim()}
+          >
+            {status === "processing" ? (
+              <>
+                <span className="button-wait" /> Thinking…
+              </>
+            ) : (
+              <>
+                <Sparkles size={14} /> {askLabel}
+              </>
+            )}
+          </button>
+        </div>
+
+        {trailingAction ? (
+          <div className="sarvam-trailing">{trailingAction}</div>
+        ) : (
+          <span className="sarvam-badge">
+            <span className="sarvam-dot" /> Live · {useDictate ? "Dictate + 105B" : "Sarvam AI"}
+          </span>
+        )}
       </div>
 
       {status === "recording" && (

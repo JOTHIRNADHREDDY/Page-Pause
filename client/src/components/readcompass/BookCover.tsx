@@ -8,6 +8,7 @@ type Props = {
 
 export default function BookCover({ book, className = "" }: Props) {
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const coverUrl = `https://covers.openlibrary.org/b/isbn/${book.isbn}-L.jpg`;
   return (
     <div
@@ -15,20 +16,21 @@ export default function BookCover({ book, className = "" }: Props) {
       style={{ "--cover-color": book.palette } as CSSProperties}
       aria-label={`Cover of ${book.title} by ${book.author}`}
     >
-      {!failed ? (
+      <div className="cover-fallback" aria-hidden="true">
+        <span className="cover-rule" />
+        <span className="cover-title">{book.title}</span>
+        <span className="cover-author">{book.author}</span>
+        <span className="cover-leaf">✳</span>
+      </div>
+      {!failed && (
         <img
           src={coverUrl}
           alt={`Cover of ${book.title}`}
           loading="lazy"
+          className={loaded ? "is-loaded" : ""}
+          onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}
         />
-      ) : (
-        <div className="cover-fallback" aria-hidden="true">
-          <span className="cover-rule" />
-          <span className="cover-title">{book.title}</span>
-          <span className="cover-author">{book.author}</span>
-          <span className="cover-leaf">✳</span>
-        </div>
       )}
     </div>
   );
