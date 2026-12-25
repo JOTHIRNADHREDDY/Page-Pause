@@ -28,16 +28,20 @@ flowchart LR
 
 ## What's Live vs. Planned
 
-| Feature | Status |
-| --- | --- |
-| Curiosity discovery, Reading Portrait, Bookshop, Book Audition, Library, Timer & Reflection Studio | **Live** (React SPA, `localStorage`) |
-| **Saaras** (`saaras:v4`) speech-to-text, **Sarvam 105B** (`sarvam-105b`) reasoning & **Bulbul** (`bulbul:v3`) voice replies | **Live** (Vercel serverless API) |
-| Multilingual support (English + 11 Indian languages; tested live in English & Telugu) | **Live** |
-| Real book metadata search (Google Books & Open Library) | Planned |
-| Accounts, cloud sync & spaced-repetition recall (FastAPI + Supabase PostgreSQL) | Planned |
-| Mayura translation & Document AI note extraction | Planned (stretch) |
+| Sarvam Product / Feature | Status | How Page & Pause Uses It |
+| --- | --- | --- |
+| **Sarvam 105B** (`sarvam-105b`) | **Live** | Personalized discovery, audition & reflection replies |
+| **Token Factory** (`api.sarvam.ai/v2/*`) | **Live** | Inference platform serving Sarvam 105B & Sarvam Prism |
+| **Sarvam Prism** (`sarvam-prism`) | **Live** | Instant calibrated shelf match, tone score & gentle-start signal |
+| **Saaras** (`saaras:v4`) | **Live** | Multilingual speech → text in Discovery & Book Audition |
+| **Dictate** (`dictate-v1`) | **Live** | Context-aware voice dictation grounded with book titles & authors |
+| **Bulbul** (`bulbul:v3`) | **Live** | Natural voice replies & read-aloud of translated text |
+| **Mayura / Sarvam Translate** (`mayura:v1`, `sarvam-translate:v1`) | **Live** | Translate replies & book overviews across 11 Indian languages + English |
+| **Document AI** (`/doc-ai/v1/job/parse`) | **Live** | Upload PDF/photo reading notes into Reflection Studio |
+| Google Books / Open Library, Auth & Cloud DB | Planned | Currently 5 sample books + browser `localStorage` |
+| Voice Agents (Samvaad), Content Studio & Cowork | Not used | Separate Sarvam hosted workspace products |
 
-> **Honesty note:** The current demo uses 5 illustrative sample books (no fabricated quotes or unauthorized excerpts) and keeps saved progress local to your browser. Your `SARVAM_API_KEY` stays server-side only.
+> **Honesty note:** The current demo uses 5 illustrative sample books (no fabricated quotes or unauthorized excerpts) and keeps saved progress local to your browser. `SARVAM_API_KEY` stays server-side only.
 
 ---
 
@@ -47,10 +51,13 @@ flowchart LR
 flowchart TD
     User["Browser (Desktop / Mobile)"] --> App["React 19 + TypeScript SPA\n(Vite + Tailwind + Wouter)"]
     App <--> Local["localStorage\n(Progress, Library, Reflections)"]
-    App --> API["Vercel Serverless Functions\n/api/sarvam/voice-turn & /health"]
-    API --> STT["Saaras v4\n(STT)"]
-    API --> LLM["Sarvam 105B\n(Reasoning)"]
-    API --> TTS["Bulbul v3\n(TTS)"]
+    App --> API["Vercel Serverless Functions\n/api/sarvam/*"]
+    API --> STT["Saaras v4 / Dictate v1\n(Speech → Text)"]
+    API --> Prism["Sarvam Prism\n(Decisions & Routing)"]
+    API --> LLM["Sarvam 105B\n(Token Factory)"]
+    API --> TR["Mayura / Sarvam Translate\n(11 Languages)"]
+    API --> DOC["Document AI\n(PDF / Photo Notes)"]
+    API --> TTS["Bulbul v3\n(Natural Speech)"]
 ```
 
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Wouter, Framer Motion, Lucide Icons
@@ -94,10 +101,15 @@ Open `http://localhost:3000`.
 ```text
 Page-Pause/
 ├── api/                         # Vercel serverless functions (Sarvam pipeline)
-│   ├── _sarvam.ts               # Saaras, Sarvam 105B & Bulbul helpers
+│   ├── _sarvam.ts               # Shared Sarvam AI adapters
 │   └── sarvam/
-│       ├── health.ts            # Pipeline status endpoint
-│       └── voice-turn.ts        # Full STT → LLM → TTS endpoint
+│       ├── health.ts            # Live model status endpoint
+│       ├── voice-turn.ts        # Saaras → Sarvam 105B → Bulbul
+│       ├── prism.ts             # Sarvam Prism (decisions/routing)
+│       ├── translate.ts         # Mayura / Sarvam Translate
+│       ├── dictate.ts           # Dictate (book-aware STT)
+│       ├── document.ts          # Document AI (PDF/photo note parsing)
+│       └── speak.ts             # Bulbul TTS for translated text
 ├── client/
 │   ├── public/images/           # Bundled editorial photos
 │   └── src/

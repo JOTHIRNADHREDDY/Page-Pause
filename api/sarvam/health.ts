@@ -4,6 +4,7 @@ export async function GET(): Promise<Response> {
   return Response.json(
     {
       configured: Boolean(process.env.SARVAM_API_KEY?.trim()),
+      platform: "Token Factory (api.sarvam.ai)",
       models: SARVAM_MODELS,
       defaultSpeaker: DEFAULT_SPEAKER,
     },

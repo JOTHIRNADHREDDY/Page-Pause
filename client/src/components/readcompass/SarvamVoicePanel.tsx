@@ -1,13 +1,19 @@
-import { Mic, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
+import { Languages, Mic, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  SARVAM_LANGUAGES,
+  analyzeWithPrismClient,
   blobToWav16k,
   createAudioFromBase64,
+  dictateWithSarvamClient,
   languageCodeToLabel,
   languageLabelToCode,
   runSarvamVoiceTurn,
+  speakWithBulbulClient,
+  translateWithSarvamClient,
   type SarvamMode,
+  type SarvamPrismResponse,
   type SarvamVoiceTurnResponse,
 } from "@/lib/sarvam";
 
@@ -27,6 +33,9 @@ type SarvamVoicePanelProps = {
   voiceLabel?: string;
   askLabel?: string;
   compact?: boolean;
+  useDictate?: boolean;
+  dictateReference?: string;
+  enablePrism?: boolean;
 };
 
 type StageStatus = "idle" | "recording" | "processing" | "ready" | "error";
@@ -40,12 +49,21 @@ export default function SarvamVoicePanel({
   voiceLabel = "Speak with Sarvam",
   askLabel = "Ask Sarvam 105B",
   compact = false,
+  useDictate = false,
+  dictateReference,
+  enablePrism = false,
 }: SarvamVoicePanelProps) {
   const [status, setStatus] = useState<StageStatus>("idle");
   const [seconds, setSeconds] = useState(0);
   const [result, setResult] = useState<SarvamVoiceTurnResponse | null>(null);
+  const [prism, setPrism] = useState<SarvamPrismResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [translateTarget, setTranslateTarget] = useState("te-IN");
+  const [translating, setTranslating] = useState(false);
+  const [translated, setTranslated] = useState<{ text: string; lang: string; model: string } | null>(null);
+  const [speakingTranslated, setSpeakingTranslated] = useState(false);
+  const [dictateMeta, setDictateMeta] = useState<{ model: string; durationMs: number } | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -90,27 +108,76 @@ export default function SarvamVoicePanel({
       await audio.play();
     } catch {
       setPlaying(false);
-      // Autoplay might be blocked; user can press Play manually.
     }
+  };
+
+  const maybeRunPrism = (inputText: string) => {
+    if (!enablePrism || !inputText.trim()) return;
+    void analyzeWithPrismClient(inputText)
+      .then((res) => setPrism(res))
+      .catch(() => {
+        // Non-fatal classification helper
+      });
   };
 
   const processTurn = async (input: { audioBase64?: string; audioMimeType?: string; text?: string }) => {
     setStatus("processing");
     setError(null);
+    setTranslated(null);
     stopPlayback();
     try {
+      let textForLlm = input.text;
+      let nextAudioInput: { audioBase64?: string; audioMimeType?: string } = {
+        audioBase64: input.audioBase64,
+        audioMimeType: input.audioMimeType,
+      };
+      let localDictate: { model: string; durationMs: number } | null = null;
+
+      if (useDictate && input.audioBase64) {
+        const dictated = await dictateWithSarvamClient({
+          audioBase64: input.audioBase64,
+          audioMimeType: input.audioMimeType,
+          languageCode: languageLabelToCode(language),
+          referenceText: dictateReference,
+          situationText: context?.bookTitle
+            ? `A reader dictating a personal reflection about the book "${context.bookTitle}".`
+            : "A reader dictating a personal reading reflection note.",
+        });
+        textForLlm = dictated.text;
+        nextAudioInput = {};
+        localDictate = { model: dictated.model, durationMs: dictated.durationMs };
+        setDictateMeta(localDictate);
+        if (dictated.text && onTranscript) {
+          onTranscript(dictated.text, dictated.languageCode);
+        }
+      } else {
+        setDictateMeta(null);
+      }
+
       const response = await runSarvamVoiceTurn({
-        ...input,
+        ...nextAudioInput,
+        text: textForLlm,
         languageCode: languageLabelToCode(language),
         speak: true,
         mode,
         context,
       });
+
+      if (localDictate && textForLlm) {
+        response.transcript = textForLlm;
+      }
+
       setResult(response);
       setStatus("ready");
-      if (input.audioBase64 && response.transcript && onTranscript) {
+      if (!useDictate && input.audioBase64 && response.transcript && onTranscript) {
         onTranscript(response.transcript, response.languageCode);
       }
+      if (response.languageCode === "te-IN") {
+        setTranslateTarget("en-IN");
+      } else {
+        setTranslateTarget("te-IN");
+      }
+      maybeRunPrism(response.transcript || textForLlm || "");
       if (response.audioBase64) {
         void playAudio(response.audioBase64, response.audioMimeType || "audio/wav");
       }
@@ -196,6 +263,45 @@ export default function SarvamVoicePanel({
     void processTurn({ text: textDraft.trim() });
   };
 
+  const handleTranslateReply = async () => {
+    if (!result?.replyText || translating) return;
+    setTranslating(true);
+    try {
+      const res = await translateWithSarvamClient({
+        text: result.replyText,
+        sourceLanguageCode: result.languageCode,
+        targetLanguageCode: translateTarget,
+      });
+      setTranslated({
+        text: res.translatedText,
+        lang: res.targetLanguageCode,
+        model: res.model,
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Translation failed.");
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const handleSpeakTranslated = async () => {
+    if (!translated || speakingTranslated) return;
+    setSpeakingTranslated(true);
+    try {
+      const audio = await speakWithBulbulClient({
+        text: translated.text,
+        languageCode: translated.lang,
+      });
+      await playAudio(audio.audioBase64, audio.audioMimeType);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not synthesize translated voice.");
+    } finally {
+      setSpeakingTranslated(false);
+    }
+  };
+
+  const translateOptions = SARVAM_LANGUAGES.filter((lang) => lang.code !== "unknown");
+
   return (
     <div className={`sarvam-panel ${compact ? "sarvam-compact" : ""}`}>
       <div className="sarvam-controls">
@@ -235,7 +341,7 @@ export default function SarvamVoicePanel({
         </button>
 
         <span className="sarvam-badge">
-          <span className="sarvam-dot" /> Live · Sarvam AI
+          <span className="sarvam-dot" /> Live · {useDictate ? "Dictate + 105B" : "Sarvam AI"}
         </span>
       </div>
 
@@ -247,7 +353,7 @@ export default function SarvamVoicePanel({
 
       {status === "processing" && (
         <div className="sarvam-pipeline" aria-live="polite">
-          <span className="active">Saaras · STT</span>
+          <span className="active">{useDictate ? "Dictate · STT" : "Saaras · STT"}</span>
           <i>→</i>
           <span className="active">Sarvam 105B · Reason</span>
           <i>→</i>
@@ -290,22 +396,88 @@ export default function SarvamVoicePanel({
             )}
           </div>
 
-          {result.pipeline.stt.ran && result.transcript && (
+          {(result.pipeline.stt.ran || dictateMeta) && result.transcript && (
             <p className="sarvam-heard">
-              <span>You said:</span> “{result.transcript}”
+              <span>{dictateMeta ? "Dictate heard:" : "You said:"}</span> “{result.transcript}”
             </p>
           )}
 
           <p className="sarvam-reply">{result.replyText}</p>
 
+          {prism && (
+            <div className="sarvam-prism-strip">
+              <span className="sarvam-prism-tag">Prism</span>
+              <span>Shelf: <b>{prism.shelf.label}</b> ({Math.round(prism.shelf.confidence * 100)}%)</span>
+              <span>·</span>
+              <span>Tone: <b>{prism.tone.label}</b></span>
+              {prism.needsGentleStart >= 0.5 && (
+                <>
+                  <span>·</span>
+                  <span>Gentle pace suggested</span>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="sarvam-translate-bar">
+            <Languages size={13} />
+            <select
+              aria-label="Translate reply to language"
+              value={translateTarget}
+              onChange={(e) => setTranslateTarget(e.target.value)}
+            >
+              {translateOptions.map((lang) => (
+                <option key={lang.code} value={lang.code}>{lang.label}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="sarvam-mini-button"
+              onClick={() => void handleTranslateReply()}
+              disabled={translating}
+            >
+              {translating ? "Translating…" : "Translate (Mayura)"}
+            </button>
+          </div>
+
+          {translated && (
+            <div className="sarvam-translated-box">
+              <div className="sarvam-response-top">
+                <span className="eyebrow">
+                  {translated.model.toUpperCase()} · {languageCodeToLabel(translated.lang).toUpperCase()}
+                </span>
+                <button
+                  type="button"
+                  className="sarvam-mini-button"
+                  onClick={() => void handleSpeakTranslated()}
+                  disabled={speakingTranslated}
+                >
+                  <Volume2 size={12} /> {speakingTranslated ? "Speaking…" : "Listen"}
+                </button>
+              </div>
+              <p className="sarvam-reply">{translated.text}</p>
+            </div>
+          )}
+
           <div className="sarvam-pipeline done">
-            {result.pipeline.stt.ran && (
+            {dictateMeta ? (
+              <>
+                <span>Dictate {dictateMeta.durationMs}ms</span>
+                <i>→</i>
+              </>
+            ) : result.pipeline.stt.ran ? (
               <>
                 <span>Saaras {result.pipeline.stt.durationMs}ms</span>
                 <i>→</i>
               </>
-            )}
+            ) : null}
             <span>Sarvam 105B {result.pipeline.llm.durationMs}ms</span>
+            {prism && (
+              <>
+                <i>+</i>
+                <span>Prism {prism.durationMs}ms</span>
+              </>
+            )}
             <i>→</i>
             <span>
               {result.pipeline.tts.ran

@@ -884,3 +884,43 @@ h1 em, h2 em, p em { font-weight: 400; }
 @media (max-width: 700px) {
   .sarvam-badge { margin-left: 0; width: 100%; }
 }
+
+/* Sarvam Prism, Mayura / Translate, Dictate & Document AI additions */
+.sarvam-prism-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-top: 10px; padding: 7px 9px;
+  border: 1px solid #d5ddcd; background: #eff2ea;
+  color: #50604e; font-size: 9px;
+}
+.sarvam-prism-tag {
+  padding: 1px 6px; border-radius: 2px;
+  background: var(--forest); color: var(--ivory);
+  font-size: 8px; letter-spacing: .08em; text-transform: uppercase;
+}
+.sarvam-translate-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+  margin-top: 10px; color: #677463; font-size: 9px;
+}
+.sarvam-translate-bar select {
+  padding: 3px 6px; border: 1px solid #cdd5c6; background: var(--paper);
+  color: var(--forest); font-size: 9px;
+}
+.sarvam-mini-button {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border: 1px solid #b9c5b2; background: var(--paper);
+  color: var(--forest); font-size: 9px; transition: background .18s;
+}
+.sarvam-mini-button:hover:not(:disabled) { background: #e7ede2; }
+.sarvam-translated-box {
+  margin-top: 8px; padding: 10px 12px;
+  border: 1px solid #dbe1d4; background: #fafaf6;
+}
+.book-translate-panel { margin-top: 16px; }
+.book-translate-label { color: #717c6d; font-size: 9px; letter-spacing: .06em; text-transform: uppercase; }
+.sarvam-upload-button {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 11px; border: 1px dashed #b0bda8; background: var(--paper);
+  color: var(--forest); font-size: 10px; cursor: pointer; transition: background .18s;
+}
+.sarvam-upload-button:hover { background: #edf0e8; }
+.sarvam-upload-button[aria-disabled="true"] { opacity: .6; cursor: wait; }

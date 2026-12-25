@@ -200,3 +200,201 @@ export async function fetchSarvamHealth(): Promise<SarvamHealthResponse | null> 
 export function createAudioFromBase64(base64: string, mimeType = "audio/wav"): HTMLAudioElement {
   return new Audio(`data:${mimeType};base64,${base64}`);
 }
+
+export type SarvamTranslateResponse = {
+  ok: true;
+  translatedText: string;
+  sourceLanguageCode: string;
+  targetLanguageCode: string;
+  model: string;
+  durationMs: number;
+};
+
+export async function translateWithSarvamClient(payload: {
+  text: string;
+  sourceLanguageCode?: string;
+  targetLanguageCode: string;
+  preferFormal?: boolean;
+}): Promise<SarvamTranslateResponse> {
+  const res = await fetch("/api/sarvam/translate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | SarvamTranslateResponse
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Translation failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export type SarvamPrismResponse = {
+  ok: true;
+  shelf: {
+    key: string;
+    label: string;
+    confidence: number;
+    probabilities: Record<string, number>;
+  };
+  tone: {
+    score: number;
+    maxScore: number;
+    label: string;
+    confidence: number;
+  };
+  needsGentleStart: number;
+  model: string;
+  durationMs: number;
+};
+
+export async function analyzeWithPrismClient(text: string): Promise<SarvamPrismResponse> {
+  const res = await fetch("/api/sarvam/prism", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | SarvamPrismResponse
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Prism analysis failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export type SarvamDictateResponse = {
+  ok: true;
+  text: string;
+  transcript: string;
+  languageCode: string;
+  model: string;
+  corrections: unknown[];
+  durationMs: number;
+};
+
+export async function dictateWithSarvamClient(payload: {
+  audioBase64: string;
+  audioMimeType?: string;
+  languageCode?: string;
+  referenceText?: string;
+  situationText?: string;
+}): Promise<SarvamDictateResponse> {
+  const res = await fetch("/api/sarvam/dictate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | SarvamDictateResponse
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Dictation failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export async function speakWithBulbulClient(payload: {
+  text: string;
+  languageCode: string;
+  speaker?: string;
+}): Promise<{ audioBase64: string; audioMimeType: string; durationMs: number }> {
+  const res = await fetch("/api/sarvam/speak", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | { ok: true; audioBase64: string; audioMimeType: string; durationMs: number }
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Speech synthesis failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      resolve(result.includes(",") ? result.split(",")[1] : result);
+    };
+    reader.onerror = () => reject(new Error("Could not read selected file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function parseDocumentNoteWithSarvam(
+  file: File,
+  onStatus?: (status: string) => void,
+): Promise<{ extractedText: string; pagesProcessed: number }> {
+  const fileBase64 = await fileToBase64(file);
+  const startRes = await fetch("/api/sarvam/document", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fileBase64,
+      fileName: file.name,
+      mimeType: file.type || "application/pdf",
+    }),
+  });
+  const startData = (await startRes.json().catch(() => null)) as
+    | { ok: true; jobId: string; status: string }
+    | { ok?: false; error?: string }
+    | null;
+  if (!startRes.ok || !startData || !("ok" in startData) || !startData.ok) {
+    throw new Error(
+      startData && "error" in startData && typeof startData.error === "string"
+        ? startData.error
+        : `Document upload failed (HTTP ${startRes.status}).`,
+    );
+  }
+
+  onStatus?.("Processing with Document AI…");
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    const pollRes = await fetch(`/api/sarvam/document?jobId=${encodeURIComponent(startData.jobId)}`, {
+      cache: "no-store",
+    });
+    const pollData = (await pollRes.json().catch(() => null)) as
+      | { ok: true; status: string; extractedText: string; pagesProcessed: number; error?: string }
+      | { ok?: false; error?: string }
+      | null;
+    if (!pollRes.ok || !pollData || !("ok" in pollData) || !pollData.ok) {
+      throw new Error(
+        pollData && "error" in pollData && typeof pollData.error === "string"
+          ? pollData.error
+          : `Could not check document status (HTTP ${pollRes.status}).`,
+      );
+    }
+    if (pollData.status === "completed") {
+      return { extractedText: pollData.extractedText, pagesProcessed: pollData.pagesProcessed };
+    }
+    if (pollData.status === "failed") {
+      throw new Error(pollData.error || "Document AI could not parse that file.");
+    }
+  }
+  throw new Error("Document AI is taking longer than expected. Please try a shorter file.");
+}

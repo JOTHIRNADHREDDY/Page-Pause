@@ -4,6 +4,11 @@ export const SARVAM_MODELS = {
   stt: "saaras:v4",
   llm: "sarvam-105b",
   tts: "bulbul:v3",
+  translate: "mayura:v1",
+  translateLong: "sarvam-translate:v1",
+  prism: "sarvam-prism",
+  dictate: "dictate-v1",
+  docAi: "doc-ai-v1",
 } as const;
 
 export const DEFAULT_SPEAKER = "ritu";
@@ -304,5 +309,360 @@ export async function synthesizeWithBulbul(params: {
     audioMimeType: "audio/wav",
     speaker,
     durationMs: Date.now() - t0,
+  };
+}
+
+export async function translateWithSarvam(params: {
+  text: string;
+  sourceLanguageCode?: string;
+  targetLanguageCode: string;
+  preferFormal?: boolean;
+}): Promise<{
+  translatedText: string;
+  sourceLanguageCode: string;
+  targetLanguageCode: string;
+  model: string;
+  durationMs: number;
+}> {
+  const key = getSarvamApiKey();
+  const target = normalizeLanguageCode(params.targetLanguageCode);
+  if (target === "unknown") {
+    throw new Error("Please select a target language to translate into.");
+  }
+  const sourceInput = normalizeLanguageCode(params.sourceLanguageCode);
+  const source = sourceInput === "unknown" ? "auto" : sourceInput;
+  const trimmed = params.text.trim();
+  const useLong = Boolean(params.preferFormal) || trimmed.length > 950;
+  const model = useLong ? SARVAM_MODELS.translateLong : SARVAM_MODELS.translate;
+  const input = trimmed.slice(0, useLong ? 2000 : 1000);
+
+  const t0 = Date.now();
+  const res = await fetch(`${SARVAM_BASE}/translate`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": key,
+    },
+    body: JSON.stringify({
+      input,
+      source_language_code: source,
+      target_language_code: target,
+      model,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    console.error("Sarvam Translate error:", res.status, errText.slice(0, 300));
+    throw new Error(`Translation failed (${res.status}).`);
+  }
+
+  const data = (await res.json()) as {
+    translated_text?: string;
+    source_language_code?: string;
+  };
+
+  if (!data.translated_text) {
+    throw new Error("Translation returned empty text.");
+  }
+
+  return {
+    translatedText: data.translated_text,
+    sourceLanguageCode: data.source_language_code ?? source,
+    targetLanguageCode: target,
+    model,
+    durationMs: Date.now() - t0,
+  };
+}
+
+export type PrismAnalysis = {
+  shelf: {
+    key: string;
+    label: string;
+    confidence: number;
+    probabilities: Record<string, number>;
+  };
+  tone: {
+    score: number;
+    maxScore: number;
+    label: string;
+    confidence: number;
+  };
+  needsGentleStart: number;
+  model: string;
+  durationMs: number;
+};
+
+const PRISM_SHELF_LABELS: Record<string, string> = {
+  nature: "Nature & the living world",
+  creativity: "Making & creative craft",
+  time_mind: "Time, focus & philosophy",
+  noticing: "Everyday curiosity & noticing",
+};
+
+const PRISM_TONE_LEVELS = [
+  "Practical & step-by-step",
+  "Balanced & approachable",
+  "Reflective & unhurried",
+];
+
+export async function analyzeWithPrism(text: string): Promise<PrismAnalysis> {
+  const key = getSarvamApiKey();
+  const t0 = Date.now();
+  const res = await fetch(`${SARVAM_BASE}/v2/systemone`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "api-subscription-key": key,
+    },
+    body: JSON.stringify({
+      model: SARVAM_MODELS.prism,
+      state: text.trim().slice(0, 2000),
+      questions: {
+        shelf: {
+          type: "choice",
+          instructions: "Which reading curiosity shelf best fits this reader's thought?",
+          criteria: {
+            nature: "Nature, forests, ecology, plants, living world, science of life",
+            creativity: "Art, making, creativity, design, craft, inventing, building",
+            time_mind: "Time, attention, stress, habits, philosophy, purpose, slow living",
+            noticing: "Everyday curiosity, observation, people, ordinary places, stories",
+          },
+        },
+        tone: {
+          type: "score",
+          instructions: "How reflective versus practical is this reader's tone?",
+          criteria: [
+            "Very practical, looking for clear actionable guidance",
+            "Balanced between approachable ideas and gentle reflection",
+            "Very reflective, drawn to essays, wonder, and open questions",
+          ],
+        },
+        needs_gentle_start: {
+          type: "noul",
+          instructions: "Does the reader seem hesitant, overwhelmed, or wanting a very gentle easy starting point?",
+        },
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    console.error("Sarvam Prism error:", res.status, errText.slice(0, 300));
+    throw new Error(`Sarvam Prism analysis failed (${res.status}).`);
+  }
+
+  const data = (await res.json()) as {
+    answers?: {
+      shelf?: { choice?: string; confidence?: number; probabilities?: Record<string, number> };
+      tone?: { score?: number; confidence?: number };
+      needs_gentle_start?: { noul?: number };
+    };
+  };
+
+  const shelfKey = data.answers?.shelf?.choice ?? "noticing";
+  const toneScore = data.answers?.tone?.score ?? 1;
+  const roundedTone = Math.max(0, Math.min(2, Math.round(toneScore)));
+
+  return {
+    shelf: {
+      key: shelfKey,
+      label: PRISM_SHELF_LABELS[shelfKey] ?? PRISM_SHELF_LABELS.noticing,
+      confidence: typeof data.answers?.shelf?.confidence === "number" ? data.answers.shelf.confidence : 0,
+      probabilities: data.answers?.shelf?.probabilities ?? {},
+    },
+    tone: {
+      score: toneScore,
+      maxScore: 2,
+      label: PRISM_TONE_LEVELS[roundedTone],
+      confidence: typeof data.answers?.tone?.confidence === "number" ? data.answers.tone.confidence : 0,
+    },
+    needsGentleStart:
+      typeof data.answers?.needs_gentle_start?.noul === "number"
+        ? data.answers.needs_gentle_start.noul
+        : 0,
+    model: SARVAM_MODELS.prism,
+    durationMs: Date.now() - t0,
+  };
+}
+
+export async function dictateWithSarvam(params: {
+  audioBuffer: Buffer;
+  mimeType: string;
+  languageCode?: string;
+  referenceText?: string;
+  situationText?: string;
+}): Promise<{
+  text: string;
+  transcript: string;
+  languageCode: string;
+  model: string;
+  corrections: unknown[];
+  durationMs: number;
+}> {
+  const key = getSarvamApiKey();
+  const ext = params.mimeType.includes("wav")
+    ? "wav"
+    : params.mimeType.includes("mp4")
+      ? "mp4"
+      : params.mimeType.includes("ogg")
+        ? "ogg"
+        : "webm";
+
+  const form = new FormData();
+  const bytes = new Uint8Array(params.audioBuffer);
+  form.append("file", new Blob([bytes], { type: params.mimeType || "audio/wav" }), `dictation.${ext}`);
+  form.append("model", SARVAM_MODELS.dictate);
+  const lang = normalizeLanguageCode(params.languageCode);
+  if (lang !== "unknown") {
+    form.append("language_code", lang);
+  }
+  const contextPayload: Record<string, string> = {};
+  if (params.situationText?.trim()) {
+    contextPayload.text = params.situationText.trim().slice(0, 1800);
+  }
+  if (params.referenceText?.trim()) {
+    contextPayload.reference = params.referenceText.trim().slice(0, 12000);
+  }
+  if (Object.keys(contextPayload).length > 0) {
+    form.append("context", JSON.stringify(contextPayload));
+  }
+
+  const t0 = Date.now();
+  const res = await fetch(`${SARVAM_BASE}/v2/dictate`, {
+    method: "POST",
+    headers: { "api-subscription-key": key },
+    body: form,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    console.error("Sarvam Dictate error:", res.status, errText.slice(0, 300));
+    throw new Error(`Dictation failed (${res.status}).`);
+  }
+
+  const data = (await res.json()) as {
+    text?: string;
+    transcript?: string;
+    language_code?: string;
+    model?: string;
+    corrections?: unknown[];
+  };
+
+  return {
+    text: (data.text ?? data.transcript ?? "").trim(),
+    transcript: (data.transcript ?? "").trim(),
+    languageCode: data.language_code ?? lang,
+    model: data.model ?? SARVAM_MODELS.dictate,
+    corrections: Array.isArray(data.corrections) ? data.corrections : [],
+    durationMs: Date.now() - t0,
+  };
+}
+
+export async function startDocumentParseJob(params: {
+  fileBuffer: Buffer;
+  fileName: string;
+  mimeType: string;
+}): Promise<{ jobId: string; status: string }> {
+  const key = getSarvamApiKey();
+  const form = new FormData();
+  const bytes = new Uint8Array(params.fileBuffer);
+  form.append(
+    "file",
+    new Blob([bytes], { type: params.mimeType || "application/pdf" }),
+    params.fileName || "reading-note.pdf",
+  );
+
+  const res = await fetch(`${SARVAM_BASE}/doc-ai/v1/job/parse`, {
+    method: "POST",
+    headers: { "api-subscription-key": key },
+    body: form,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    console.error("Document AI submit error:", res.status, errText.slice(0, 300));
+    throw new Error(`Document AI upload failed (${res.status}).`);
+  }
+
+  const data = (await res.json()) as { job_id?: string; status?: string };
+  if (!data.job_id) {
+    throw new Error("Document AI did not return a job ID.");
+  }
+  return { jobId: data.job_id, status: data.status ?? "pending" };
+}
+
+export async function getDocumentParseJob(jobId: string): Promise<{
+  jobId: string;
+  status: string;
+  extractedText: string;
+  pagesProcessed: number;
+  error?: string;
+}> {
+  const key = getSarvamApiKey();
+  const statusRes = await fetch(`${SARVAM_BASE}/doc-ai/v1/job/${encodeURIComponent(jobId)}/status`, {
+    headers: { "api-subscription-key": key },
+  });
+
+  if (!statusRes.ok) {
+    const errText = await statusRes.text();
+    console.error("Document AI status error:", statusRes.status, errText.slice(0, 300));
+    throw new Error(`Could not check Document AI job (${statusRes.status}).`);
+  }
+
+  const statusData = (await statusRes.json()) as {
+    status?: string;
+    usage?: { pages_processed?: number };
+    error?: string;
+  };
+  const status = statusData.status ?? "pending";
+  const pagesProcessed = statusData.usage?.pages_processed ?? 0;
+
+  if (status !== "completed") {
+    return {
+      jobId,
+      status,
+      extractedText: "",
+      pagesProcessed,
+      error: status === "failed" ? statusData.error || "Document parsing failed." : undefined,
+    };
+  }
+
+  const resultsRes = await fetch(`${SARVAM_BASE}/doc-ai/v1/job/${encodeURIComponent(jobId)}/results`, {
+    headers: { "api-subscription-key": key },
+  });
+
+  if (!resultsRes.ok) {
+    const errText = await resultsRes.text();
+    console.error("Document AI results error:", resultsRes.status, errText.slice(0, 300));
+    throw new Error(`Could not fetch Document AI results (${resultsRes.status}).`);
+  }
+
+  const resultsData = (await resultsRes.json()) as {
+    documents?: {
+      pages?: {
+        page_num?: number;
+        blocks?: { text?: string; reading_order?: number }[];
+      }[];
+    }[];
+  };
+
+  const chunks: string[] = [];
+  for (const doc of resultsData.documents ?? []) {
+    for (const page of doc.pages ?? []) {
+      const sortedBlocks = [...(page.blocks ?? [])].sort(
+        (a, b) => (a.reading_order ?? 0) - (b.reading_order ?? 0),
+      );
+      for (const block of sortedBlocks) {
+        if (block.text?.trim()) chunks.push(block.text.trim());
+      }
+    }
+  }
+
+  return {
+    jobId,
+    status: "completed",
+    extractedText: chunks.join("\n\n").trim(),
+    pagesProcessed,
   };
 }
