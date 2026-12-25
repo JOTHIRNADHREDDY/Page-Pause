@@ -48,10 +48,12 @@ import {
 
 const HERO_FALLBACK = `${import.meta.env.BASE_URL}images/reading-fallback.jpg`;
 const AUDITION_FALLBACK = `${import.meta.env.BASE_URL}images/book-audition-fallback.jpg`;
-const HERO_IMAGE = import.meta.env.BASE_URL !== "/"
+const useLocalImages =
+  import.meta.env.BASE_URL !== "/" || import.meta.env.VITE_USE_LOCAL_IMAGES === "true";
+const HERO_IMAGE = useLocalImages
   ? HERO_FALLBACK
   : "/manus-storage/public/async-images/GKrXHMQRJmWswneyObkiZi/image-1.webp";
-const AUDITION_IMAGE = import.meta.env.BASE_URL !== "/"
+const AUDITION_IMAGE = useLocalImages
   ? AUDITION_FALLBACK
   : "/manus-storage/public/async-images/GKrXHMQRJmWswneyObkiZi/image-2.webp";
 const INTEREST_OPTIONS = [
