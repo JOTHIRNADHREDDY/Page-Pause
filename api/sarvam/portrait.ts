@@ -1,3 +1,5 @@
+import { handleDiscovery } from "../_discoveryHandler.js";
+import { handleFeedback } from "../_feedbackHandler.js";
 import {
   extractJsonObject,
   validateReadingDNA,
@@ -25,6 +27,15 @@ const LANGUAGE_LABELS: Record<string, string> = {
 };
 
 export async function POST(request: Request): Promise<Response> {
+  const url = new URL(request.url, "http://localhost");
+  const action = url.searchParams.get("action");
+  if (action === "discovery" || url.pathname.endsWith("/discovery")) {
+    return handleDiscovery(request);
+  }
+  if (action === "feedback" || url.pathname.endsWith("/feedback")) {
+    return handleFeedback(request);
+  }
+
   let body: {
     answers?: { question: string; answer: string }[];
     preferredLanguage?: string;

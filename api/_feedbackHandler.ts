@@ -3,10 +3,10 @@ import {
   normalizeExperience,
   sanitizeStringArray,
   type ReadingDNA,
-} from "../_readingSchema.js";
-import { SARVAM_MODELS, getSarvamApiKey } from "../_sarvam.js";
+} from "./_readingSchema.js";
+import { SARVAM_MODELS, getSarvamApiKey } from "./_sarvam.js";
 
-export async function POST(request: Request): Promise<Response> {
+export async function handleFeedback(request: Request): Promise<Response> {
   let body: {
     book?: { title?: string; author?: string; form?: string; complexity?: string };
     reaction?: string;

@@ -6,6 +6,14 @@
   "outputDirectory": "dist/public",
   "rewrites": [
     {
+      "source": "/api/sarvam/discovery",
+      "destination": "/api/sarvam/portrait?action=discovery"
+    },
+    {
+      "source": "/api/sarvam/feedback",
+      "destination": "/api/sarvam/portrait?action=feedback"
+    },
+    {
       "source": "/((?!assets/|images/|api/).*)",
       "destination": "/index.html"
     }

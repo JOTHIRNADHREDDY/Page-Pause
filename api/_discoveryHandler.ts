@@ -3,13 +3,13 @@ import {
   normalizeExperience,
   sanitizeStringArray,
   type ReadingExperience,
-} from "../_readingSchema.js";
+} from "./_readingSchema.js";
 import {
   SARVAM_MODELS,
   detectLanguageWithSarvam,
   getSarvamApiKey,
   normalizeLanguageCode,
-} from "../_sarvam.js";
+} from "./_sarvam.js";
 
 type TurnItem = { question: string; answer: string };
 
@@ -68,7 +68,7 @@ function getMissingDimensions(prefs: ExtractedPreferences): (typeof ALL_DIMENSIO
   return missing;
 }
 
-export async function POST(request: Request): Promise<Response> {
+export async function handleDiscovery(request: Request): Promise<Response> {
   let body: {
     history?: TurnItem[];
     currentQuestion?: string;
