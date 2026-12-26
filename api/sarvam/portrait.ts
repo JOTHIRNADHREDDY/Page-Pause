@@ -89,6 +89,7 @@ export async function POST(request: Request): Promise<Response> {
       body: JSON.stringify({
         model: SARVAM_MODELS.llm,
         reasoning_effort: "none",
+        response_format: { type: "json_object" },
         temperature: 0.5,
         max_tokens: 1200,
         messages: [

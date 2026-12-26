@@ -303,7 +303,15 @@ export function extractJsonObject<T>(raw: string): T | null {
     try {
       return JSON.parse(match[0]) as T;
     } catch {
-      return null;
+      // Repair common LLM JSON slips: missing comma before next key and trailing commas.
+      const repaired = match[0]
+        .replace(/,\s*([}\]])/g, "$1")
+        .replace(/([}\]0-9"]|true|false|null)\s*\n\s*(")/g, "$1,\n$2");
+      try {
+        return JSON.parse(repaired) as T;
+      } catch {
+        return null;
+      }
     }
   }
 }

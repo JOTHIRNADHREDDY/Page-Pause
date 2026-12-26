@@ -68,6 +68,19 @@ function getMissingDimensions(prefs: ExtractedPreferences): (typeof ALL_DIMENSIO
   return missing;
 }
 
+function pickFallbackQuestion(
+  missing: (typeof ALL_DIMENSIONS)[number][],
+  history: TurnItem[],
+): string {
+  const asked = new Set(history.map((h) => h.question.trim().toLowerCase()));
+  const candidates = [...missing, ...ALL_DIMENSIONS];
+  for (const dim of candidates) {
+    const q = FALLBACK_QUESTIONS[dim];
+    if (!asked.has(q.trim().toLowerCase())) return q;
+  }
+  return "What kind of story, idea, or mood would feel most inviting to pick up tonight?";
+}
+
 export async function handleDiscovery(request: Request): Promise<Response> {
   let body: {
     history?: TurnItem[];
@@ -123,6 +136,7 @@ export async function handleDiscovery(request: Request): Promise<Response> {
       body: JSON.stringify({
         model: SARVAM_MODELS.llm,
         reasoning_effort: "none",
+        response_format: { type: "json_object" },
         temperature: 0.45,
         max_tokens: 1000,
         messages: [
@@ -204,10 +218,12 @@ export async function handleDiscovery(request: Request): Promise<Response> {
     let nextQuestion = readyForPortrait
       ? ""
       : String(parsed?.nextQuestion ?? "").trim().slice(0, 260);
-    if (!readyForPortrait && !nextQuestion) {
+    const askedAlready = fullHistory.some(
+      (h) => h.question.trim().toLowerCase() === nextQuestion.toLowerCase(),
+    );
+    if (!readyForPortrait && (!nextQuestion || askedAlready)) {
       repairedFields.push("nextQuestion");
-      const targetDim = missingDimensions[0] ?? "dailyReadingMinutes";
-      nextQuestion = FALLBACK_QUESTIONS[targetDim];
+      nextQuestion = pickFallbackQuestion(missingDimensions, fullHistory);
     }
 
     return Response.json({
@@ -242,7 +258,7 @@ export async function handleDiscovery(request: Request): Promise<Response> {
       maxTurns,
       languageCode,
       acknowledgement: "Saved your thought — let's continue at your pace.",
-      nextQuestion: readyForPortrait ? "" : FALLBACK_QUESTIONS[missingDimensions[0] ?? "dailyReadingMinutes"],
+      nextQuestion: readyForPortrait ? "" : pickFallbackQuestion(missingDimensions, fullHistory),
       extractedPreferences: merged,
       missingDimensions,
       readyForPortrait,

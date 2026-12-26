@@ -383,7 +383,12 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
         return;
       }
 
-      setAdaptiveQuestion(res.nextQuestion || fallbackQuestions[Math.min(nextAnswers.length, 4)]);
+      const rawNext = (res.nextQuestion || "").trim();
+      const nextQ =
+        rawNext && rawNext.toLowerCase() !== activeQuestion.trim().toLowerCase()
+          ? rawNext
+          : fallbackQuestions[Math.min(nextAnswers.length, fallbackQuestions.length - 1)];
+      setAdaptiveQuestion(nextQ);
       update({
         answers: nextAnswers,
         interestTags: nextDNA.interests,
