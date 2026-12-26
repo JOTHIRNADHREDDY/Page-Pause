@@ -40,6 +40,8 @@ type SarvamVoicePanelProps = {
   helperHint?: string;
   leadingAction?: React.ReactNode;
   trailingAction?: React.ReactNode;
+  afterReplyAction?: React.ReactNode;
+  resetKey?: string | number;
 };
 
 type StageStatus = "idle" | "recording" | "processing" | "ready" | "error";
@@ -59,6 +61,8 @@ export default function SarvamVoicePanel({
   helperHint,
   leadingAction,
   trailingAction,
+  afterReplyAction,
+  resetKey,
 }: SarvamVoicePanelProps) {
   const [status, setStatus] = useState<StageStatus>("idle");
   const [seconds, setSeconds] = useState(0);
@@ -106,6 +110,18 @@ export default function SarvamVoicePanel({
       stopPlayback();
     };
   }, []);
+
+  useEffect(() => {
+    if (resetKey === undefined) return;
+    turnSeqRef.current += 1;
+    stopPlayback();
+    setResult(null);
+    setPrism(null);
+    setTranslated(null);
+    setError(null);
+    setStatus("idle");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey]);
 
   const playAudio = async (base64: string, mimeType: string) => {
     stopPlayback();
@@ -466,6 +482,7 @@ export default function SarvamVoicePanel({
 
           <p className="sarvam-reply">{result.replyText}</p>
           {helperHint && <p className="sarvam-helper-hint">{helperHint}</p>}
+          {afterReplyAction && <div className="sarvam-after-reply">{afterReplyAction}</div>}
 
           {prism && (
             <div className="sarvam-prism-strip">

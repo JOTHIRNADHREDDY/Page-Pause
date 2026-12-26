@@ -378,6 +378,7 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
           portraitGeneratedByAI: false,
         });
         setLoading(false);
+        toast.success("Your Reading DNA is ready.");
         go("/portrait");
         return;
       }
@@ -389,16 +390,19 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
         readingDNA: nextDNA,
         dailyGoalMinutes: nextDNA.dailyReadingMinutes,
       });
+      toast.success("Saved — moving to your next question.");
     } catch {
       await mockServices.acknowledgeDiscoveryTurn();
       if (nextAnswers.length >= 5) {
         update({ answers: nextAnswers, profileComplete: true, portraitGeneratedByAI: false });
         setLoading(false);
+        toast.success("Your Reading DNA is ready.");
         go("/portrait");
         return;
       }
       setAdaptiveQuestion(fallbackQuestions[Math.min(nextAnswers.length, 4)]);
       update({ answers: nextAnswers });
+      toast.info("Saved locally — here’s the next question.");
     }
 
     setDraft("");
@@ -420,6 +424,12 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
             <span className="progress-caption">{editing !== null ? "Making a small change" : `Adaptive discovery · ${Math.min(questionIndex + 1, 5)} of 5`}</span>
             <div className="progress-line"><span style={{ width: `${editing !== null ? (editing + 1) * 20 : Math.max(10, questionIndex * 20)}%` }} /></div>
           </div>
+          {editing === null && state.answers.length >= 5 && (
+            <div className="discovery-complete-banner">
+              <span>You’ve already answered all 5 prompts.</span>
+              <button type="button" className="text-link" onClick={() => go("/portrait")}>View Reading DNA <ArrowRight size={13} /></button>
+            </div>
+          )}
           {lastAck && editing === null && (
             <div className="discovery-ack">
               <Sparkles size={13} />
@@ -435,21 +445,38 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
           </AnimatePresence>
           <form className="answer-form" onSubmit={submit}>
             <label htmlFor="discovery-answer" className="sr-only">Your response</label>
-            <textarea id="discovery-answer" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Start wherever your thoughts take you…" rows={4} maxLength={600} />
-            <div className="input-meta"><span>{validationNote || "Write as much or as little as you like"}</span><span>{draft.length}/600</span></div>
+            <textarea
+              id="discovery-answer"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void saveAnswer(draft);
+                }
+              }}
+              placeholder="Start wherever your thoughts take you…"
+              rows={4}
+              maxLength={600}
+            />
+            <div className="input-meta">
+              <span>{loading ? "Saving your thought and shaping the next question…" : validationNote || "Press Enter or Continue to move on · Shift+Enter for a new line"}</span>
+              <span>{draft.length}/600</span>
+            </div>
             <div className="answer-controls">
               <div className="left-controls">
                 <label className="language-select"><span className="sr-only">Conversation language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label>
               </div>
               <div className="right-controls">
                 <button type="button" className="skip-button" onClick={skip} disabled={loading}>Skip for now</button>
-                <button type="submit" className="button-primary button-send" disabled={!draft.trim() || loading}>{loading ? <span className="button-wait" /> : <>Continue <ArrowRight size={16} /></>}</button>
+                <button type="submit" className="button-primary button-send" disabled={!draft.trim() || loading}>{loading ? <><span className="button-wait" /> Thinking…</> : <>Continue <ArrowRight size={16} /></>}</button>
               </div>
             </div>
             <SarvamVoicePanel
               mode="discovery"
               language={language}
               textDraft={draft}
+              resetKey={questionIndex}
               onTranscript={(transcript, code) => {
                 setDraft(transcript);
                 if (code && code !== "unknown") {
@@ -464,9 +491,14 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
                 catalogSummary: summarizeCatalog(books),
               }}
               voiceLabel="Speak"
-              askLabel="Ask AI"
+              askLabel="Chat about this"
               enablePrism
-              helperHint="This reply is for curiosity — press Continue above when you want to save your answer."
+              helperHint="This reply is just a side chat — tap below to save your answer and continue."
+              afterReplyAction={
+                <button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim() || loading} onClick={() => void saveAnswer(draft)}>
+                  {loading ? <><span className="button-wait" /> Thinking…</> : <>Save &amp; next question <ArrowRight size={14} /></>}
+                </button>
+              }
               compact
             />
           </form>
