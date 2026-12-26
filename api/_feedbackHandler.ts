@@ -43,9 +43,9 @@ export async function handleFeedback(request: Request): Promise<Response> {
       },
       body: JSON.stringify({
         model: SARVAM_MODELS.llm,
-        reasoning_effort: "low",
-        temperature: 0.45,
-        max_tokens: 1800,
+        reasoning_effort: "none",
+        temperature: 0.4,
+        max_tokens: 900,
         messages: [
           {
             role: "system",

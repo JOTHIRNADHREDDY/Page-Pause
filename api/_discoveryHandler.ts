@@ -122,9 +122,9 @@ export async function handleDiscovery(request: Request): Promise<Response> {
       },
       body: JSON.stringify({
         model: SARVAM_MODELS.llm,
-        reasoning_effort: "low",
-        temperature: 0.55,
-        max_tokens: 2200,
+        reasoning_effort: "none",
+        temperature: 0.45,
+        max_tokens: 1000,
         messages: [
           {
             role: "system",
