@@ -1,4 +1,10 @@
 import {
+  handleDeepResearch,
+  handleKnowledgeToAction,
+  handleReadingRoadmap,
+  handleWeeklyReport,
+} from "../_researchHandler.js";
+import {
   RANKING_WEIGHTS,
   VERIFIED_FALLBACK_CATALOGUE,
   extractJsonObject,
@@ -330,7 +336,55 @@ async function addGroundedExplanations(
   }
 }
 
+async function fetchCombinedRankedBooks(query: string, limit: number, dna?: Partial<ReadingDNA>) {
+  const [gb, ol] = await Promise.all([
+    fetchGoogleBooks(query, limit),
+    fetchOpenLibrary(query, limit),
+  ]);
+  const rawCombined = [...gb.books, ...ol.books];
+  const dedupedLive = deduplicateBooks(rawCombined);
+
+  let fallbackCount = 0;
+  let pool = [...dedupedLive];
+  if (pool.length < Math.min(limit, 3)) {
+    const existingKeys = new Set(pool.map((b) => normalizeKey(b.title, b.author)));
+    const fallbackMatches = rankBooksForDNA(VERIFIED_FALLBACK_CATALOGUE, dna, query).filter(
+      (b) => !existingKeys.has(normalizeKey(b.title, b.author)),
+    );
+    const needed = Math.max(0, limit - pool.length);
+    const additions = fallbackMatches.slice(0, needed);
+    fallbackCount = additions.length;
+    pool = [...pool, ...additions];
+  }
+
+  return {
+    books: rankBooksForDNA(pool, dna, query).slice(0, limit),
+    sources: {
+      googleBooks: { ok: gb.ok, count: gb.books.length, error: gb.error ?? null },
+      openLibrary: { ok: ol.ok, count: ol.books.length, error: ol.error ?? null },
+      fallbackCount,
+      totalRaw: rawCombined.length,
+      deduplicated: dedupedLive.length,
+    },
+  };
+}
+
 export async function POST(request: Request): Promise<Response> {
+  const url = new URL(request.url, "http://localhost");
+  const action = url.searchParams.get("action");
+  if (action === "deep" || url.pathname.endsWith("/research/deep")) {
+    return handleDeepResearch(request, (q, lim) => fetchCombinedRankedBooks(q, lim));
+  }
+  if (action === "roadmap" || url.pathname.endsWith("/research/roadmap")) {
+    return handleReadingRoadmap(request, (q, lim) => fetchCombinedRankedBooks(q, lim));
+  }
+  if (action === "actions" || url.pathname.endsWith("/research/actions")) {
+    return handleKnowledgeToAction(request);
+  }
+  if (action === "report" || url.pathname.endsWith("/research/report")) {
+    return handleWeeklyReport(request);
+  }
+
   let body: {
     query?: string;
     interestTags?: string[];
@@ -347,40 +401,13 @@ export async function POST(request: Request): Promise<Response> {
   const dna = body.readingDNA ?? (body.interestTags?.length ? { interests: body.interestTags } : undefined);
   const searchQuery = await deriveSearchQuery(body.query, body.interestTags, dna);
 
-  const [gb, ol] = await Promise.all([
-    fetchGoogleBooks(searchQuery, limit),
-    fetchOpenLibrary(searchQuery, limit),
-  ]);
-
-  const rawCombined = [...gb.books, ...ol.books];
-  const dedupedLive = deduplicateBooks(rawCombined);
-
-  let fallbackCount = 0;
-  let pool = [...dedupedLive];
-  if (pool.length < Math.min(limit, 3)) {
-    const existingKeys = new Set(pool.map((b) => normalizeKey(b.title, b.author)));
-    const fallbackMatches = rankBooksForDNA(VERIFIED_FALLBACK_CATALOGUE, dna, searchQuery).filter(
-      (b) => !existingKeys.has(normalizeKey(b.title, b.author)),
-    );
-    const needed = Math.max(0, limit - pool.length);
-    const additions = fallbackMatches.slice(0, needed);
-    fallbackCount = additions.length;
-    pool = [...pool, ...additions];
-  }
-
-  const ranked = rankBooksForDNA(pool, dna, searchQuery).slice(0, limit);
+  const { books: ranked, sources } = await fetchCombinedRankedBooks(searchQuery, limit, dna);
   const explained = await addGroundedExplanations(ranked, dna);
 
   return Response.json({
     ok: true,
     query: searchQuery,
-    sources: {
-      googleBooks: { ok: gb.ok, count: gb.books.length, error: gb.error ?? null },
-      openLibrary: { ok: ol.ok, count: ol.books.length, error: ol.error ?? null },
-      fallbackCount,
-      totalRaw: rawCombined.length,
-      deduplicated: dedupedLive.length,
-    },
+    sources,
     rankingWeights: RANKING_WEIGHTS,
     books: explained,
   });

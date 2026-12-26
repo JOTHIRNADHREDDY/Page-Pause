@@ -39,11 +39,10 @@ flowchart LR
 | **Mayura / Sarvam Translate** | `mayura:v1`, `sarvam-translate:v1`, `/transliterate`, `/text-lid` | Translate, transliterate & auto-detect 11 Indian languages + English |
 | **Document AI** | `/doc-ai/v1/job/parse` | Upload PDF/photo reading notes straight into Reflection Studio |
 | **Content Studio (Voice Cloning)** | `/voices/create`, `/voices/clone` | Optional consented custom voice profile on `/you` |
-| **Cowork (Webhook Ready)** | `/api/sarvam/cowork-webhook` | Optional signed webhook receiver for scheduled reading-digest automations |
+| **Voice Agents (Talk to Pause)** | `saaras:v4` → `sarvam-105b` → `bulbul:v3` + Samvaad embed (`VITE_SARVAM_AGENT_ID`) | Dedicated `/companion` voice coach, book comparer & post-session reflection chat |
+| **Cowork (Research & Webhook)** | `/api/research/*` + `/api/sarvam/cowork-webhook` | Deep Book Research, Reading Roadmap, Knowledge to Action, Weekly Report & HMAC-signed webhook (`Sarvam-Signature` + `Sarvam-Timestamp`) |
 
-Plus **live Open Library book search** (`/api/books/discover`), **live Reading Timer & weekly log** (`/journey`), **gentle spaced-repetition recall** (`1 → 3 → 7 → 14 days`), **editable reflections with book picker & auto-saved drafts**, and **fast text-before-TTS replies** (105B shows in ~1.6s while Bulbul streams in parallel).
-
-> **Not mocked:** Voice Agents (Samvaad) uses a separate dashboard-hosted embed widget (`VITE_SARVAM_AGENT_ID`). All API keys stay server-side only.
+Plus **live Google Books + Open Library search** (`/api/books/discover`), **live Reading Timer & weekly log** (`/journey`), **gentle spaced-repetition recall** (`1 → 3 → 7 → 14 days`), **editable reflections with book picker & auto-saved drafts**, and **fast text-before-TTS replies** (105B shows in ~1.6s while Bulbul streams in parallel).
 
 ---
 

@@ -154,13 +154,24 @@ export async function transcribeWithSaaras(params: {
 }
 
 export type ReadingContext = {
-  mode?: "discovery" | "audition" | "reflection" | "general";
+  mode?:
+    | "discovery"
+    | "audition"
+    | "reflection"
+    | "general"
+    | "companion"
+    | "compare"
+    | "session_reflection";
   question?: string;
   answers?: { question: string; answer: string }[];
   interestTags?: string[];
   bookTitle?: string;
   bookAuthor?: string;
   catalogSummary?: string;
+  history?: { role: "user" | "assistant"; content: string }[];
+  goals?: string[];
+  dailyGoalMinutes?: number;
+  dailyMinutes?: number;
 };
 
 function buildSystemPrompt(languageCode: string, context?: ReadingContext): string {
@@ -171,7 +182,7 @@ function buildSystemPrompt(languageCode: string, context?: ReadingContext): stri
 
   const mode = context?.mode ?? "general";
   const parts: string[] = [
-    "You are Page & Pause, a calm, thoughtful reading companion inspired by an independent bookstore.",
+    "You are Talk to Pause, the calm multilingual voice reading companion inside Page & Pause.",
     "Your voice is warm, grounded, unhurried, and respectful — never salesy, gamified, or pushy.",
     "Keep your response concise (2 to 4 natural sentences, plain text only with no markdown, bullets, or emojis) so it sounds lovely when spoken aloud.",
     "Never fabricate book quotes, page numbers, or excerpts.",
@@ -184,6 +195,12 @@ function buildSystemPrompt(languageCode: string, context?: ReadingContext): stri
     parts.push("The user is reacting to a book orientation/audition. Validate their reaction without judgment (even hesitation or 'not for me' is useful discovery) and briefly explain what kind of reading experience might fit them.");
   } else if (mode === "reflection") {
     parts.push("The user is sharing a private reading reflection. Mirror back the heart of their insight gently and leave them with one quiet question to carry forward.");
+  } else if (mode === "companion") {
+    parts.push("Act as a warm personal reading coach and companion. Help the reader build a gentle, sustainable reading habit, connect ideas to their real-life goals, and end with one natural conversational question.");
+  } else if (mode === "compare") {
+    parts.push("Help the reader compare books honestly using relevance, pacing, writing style, and complexity based ONLY on the supplied shelf metadata. Help them decide which fits their current mood without pushing.");
+  } else if (mode === "session_reflection") {
+    parts.push("The user just finished a reading session and is reflecting aloud. Acknowledge what they absorbed, ask ONE personalized recall or real-life connection question to help the idea stick, and encourage keeping the insight in their reading journal.");
   }
 
   if (context?.bookTitle) {
@@ -194,6 +211,12 @@ function buildSystemPrompt(languageCode: string, context?: ReadingContext): stri
   }
   if (context?.interestTags?.length) {
     parts.push(`Reader's current interests: ${context.interestTags.slice(0, 6).join(", ")}.`);
+  }
+  if (context?.goals?.length) {
+    parts.push(`Reader's real-life goals/motivations: ${context.goals.slice(0, 4).join(", ")}.`);
+  }
+  if (typeof context?.dailyGoalMinutes === "number") {
+    parts.push(`Daily gentle reading rhythm: ${context.dailyMinutes ?? 0} of ${context.dailyGoalMinutes} min today.`);
   }
   if (context?.answers?.length) {
     const summary = context.answers
@@ -221,6 +244,11 @@ export async function generateWithSarvam105B(params: {
 }> {
   const key = getSarvamApiKey();
   const t0 = Date.now();
+  const historyMessages = (params.context?.history ?? [])
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 800) }));
+
   const res = await fetch(`${SARVAM_BASE}/v2/chat/completions`, {
     method: "POST",
     headers: {
@@ -234,6 +262,7 @@ export async function generateWithSarvam105B(params: {
       max_tokens: 2400,
       messages: [
         { role: "system", content: buildSystemPrompt(params.languageCode, params.context) },
+        ...historyMessages,
         { role: "user", content: params.userText },
       ],
     }),

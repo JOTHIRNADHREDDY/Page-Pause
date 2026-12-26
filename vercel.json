@@ -14,6 +14,22 @@
       "destination": "/api/sarvam/portrait?action=feedback"
     },
     {
+      "source": "/api/research/deep",
+      "destination": "/api/books/discover?action=deep"
+    },
+    {
+      "source": "/api/research/roadmap",
+      "destination": "/api/books/discover?action=roadmap"
+    },
+    {
+      "source": "/api/research/actions",
+      "destination": "/api/books/discover?action=actions"
+    },
+    {
+      "source": "/api/research/report",
+      "destination": "/api/books/discover?action=report"
+    },
+    {
       "source": "/((?!assets/|images/|api/).*)",
       "destination": "/index.html"
     }

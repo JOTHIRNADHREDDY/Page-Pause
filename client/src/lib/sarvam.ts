@@ -20,7 +20,14 @@ export const SARVAM_LANGUAGES: SarvamLanguageOption[] = [
   { label: "ଓଡ଼ିଆ", code: "od-IN" },
 ];
 
-export type SarvamMode = "discovery" | "audition" | "reflection" | "general";
+export type SarvamMode =
+  | "discovery"
+  | "audition"
+  | "reflection"
+  | "general"
+  | "companion"
+  | "compare"
+  | "session_reflection";
 
 export type SarvamPipelineStage = {
   model: string;
@@ -164,6 +171,10 @@ export async function runSarvamVoiceTurn(payload: {
     bookTitle?: string;
     bookAuthor?: string;
     catalogSummary?: string;
+    history?: { role: "user" | "assistant"; content: string }[];
+    goals?: string[];
+    dailyGoalMinutes?: number;
+    dailyMinutes?: number;
   };
 }): Promise<SarvamVoiceTurnResponse> {
   const res = await fetch("/api/sarvam/voice-turn", {
@@ -632,6 +643,161 @@ export async function discoverBooksLiveClient(payload: {
     );
   }
   return { query: data.query, books: data.books, sources: data.sources };
+}
+
+export type DeepResearchBook = Book & {
+  researchComparison?: {
+    id: string;
+    relevance: string;
+    complexity: string;
+    writingStyle: string;
+    whyUnderratedOrDistinct: string;
+    bestFor: string;
+  };
+};
+
+export type DeepResearchResponse = {
+  ok: true;
+  topic: string;
+  nicheQuery: string;
+  sources: {
+    googleBooks: number;
+    openLibrary: number;
+    fallbackCount: number;
+    deduplicated: number;
+  };
+  researchSummary: string;
+  books: DeepResearchBook[];
+  crossBookConnections: { theme: string; books: string[]; insight: string }[];
+  newDirections: string[];
+  model: string;
+  durationMs: number;
+};
+
+export async function runDeepResearchClient(payload: {
+  topic?: string;
+  readingDNA?: Partial<ReadingDNA>;
+  savedBooks?: { title: string; author: string; form?: string }[];
+}): Promise<DeepResearchResponse> {
+  const res = await fetch("/api/research/deep", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as DeepResearchResponse | { error?: string } | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(data && "error" in data && data.error ? data.error : `Deep research failed (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export type RoadmapResponse = {
+  ok: true;
+  goal: string;
+  roadmapTitle: string;
+  overview: string;
+  steps: {
+    stage: string;
+    book: Book;
+    whyNow: string;
+    paceHint: string;
+    milestoneQuestion: string;
+  }[];
+  model: string;
+  durationMs: number;
+};
+
+export async function generateRoadmapClient(payload: {
+  goal?: string;
+  readingDNA?: Partial<ReadingDNA>;
+}): Promise<RoadmapResponse> {
+  const res = await fetch("/api/research/roadmap", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as RoadmapResponse | { error?: string } | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(data && "error" in data && data.error ? data.error : `Roadmap generation failed (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export type GeneratedActionsResponse = {
+  ok: true;
+  summary: string;
+  tasks: {
+    title: string;
+    sourceBook: string;
+    whyItMatters: string;
+    timeframe: string;
+    effort: "tiny" | "small" | "focused";
+  }[];
+  model: string;
+  durationMs: number;
+};
+
+export async function generateActionTasksClient(payload: {
+  reflections: { text: string; bookTitle?: string }[];
+  goals?: string[];
+}): Promise<GeneratedActionsResponse> {
+  const res = await fetch("/api/research/actions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as GeneratedActionsResponse | { error?: string } | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(data && "error" in data && data.error ? data.error : `Action plan failed (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export type WeeklyReportResponse = {
+  ok: true;
+  stats: {
+    totalMinutes: number;
+    sessionCount: number;
+    reflectionCount: number;
+    completedActions: number;
+    dailyGoalMinutes: number;
+  };
+  headline: string;
+  narrative: string;
+  habitInsight: string;
+  newExplorations: string[];
+  nextWeekFocus: string;
+  model: string;
+  durationMs: number;
+};
+
+export async function generateWeeklyReportClient(payload: {
+  sessions: { minutes: number; bookTitle?: string; createdAt: string }[];
+  reflections: { text: string; bookTitle?: string; createdAt: string }[];
+  libraryCounts: Record<string, number>;
+  completedActions: number;
+  readingDNA?: Partial<ReadingDNA>;
+}): Promise<WeeklyReportResponse> {
+  const res = await fetch("/api/research/report", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as WeeklyReportResponse | { error?: string } | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(data && "error" in data && data.error ? data.error : `Weekly report failed (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export async function fetchCoworkStatusClient(): Promise<{ configured: boolean; signatureHeaders?: string[] } | null> {
+  try {
+    const res = await fetch("/api/sarvam/cowork-webhook", { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as { configured: boolean; signatureHeaders?: string[] };
+  } catch {
+    return null;
+  }
 }
 
 export type ClonedVoice = {

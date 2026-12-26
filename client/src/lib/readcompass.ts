@@ -92,6 +92,17 @@ export type Book = {
   rankFactors?: RankedFactorBreakdown;
   matchReason?: string;
 };
+export type ActionTask = {
+  id: string;
+  title: string;
+  sourceBook: string;
+  whyItMatters: string;
+  timeframe: string;
+  effort: "tiny" | "small" | "focused";
+  done: boolean;
+  createdAt: string;
+};
+
 export type DemoState = {
   answers: Answer[];
   profileComplete: boolean;
@@ -113,6 +124,7 @@ export type DemoState = {
   dayKey: string;
   sessions: ReadingSession[];
   reflections: Reflection[];
+  actionTasks?: ActionTask[];
   feedback: Record<string, string>;
   auditionFeedback: Record<string, AuditionFeedbackEntry>;
   remindersEnabled: boolean;
@@ -243,6 +255,7 @@ export function createInitialState(): DemoState {
     dayKey: todayKey(),
     sessions: [],
     reflections: [],
+    actionTasks: [],
     feedback: {},
     auditionFeedback: {},
     remindersEnabled: false,
