@@ -1,4 +1,4 @@
-import type { Book } from "./readcompass";
+import type { Book, ReadingDNA, ReadingExperience } from "./readcompass";
 
 export type SarvamLanguageOption = {
   label: string;
@@ -431,6 +431,8 @@ export async function transliterateWithSarvamClient(payload: {
 
 export type GeneratedPortraitResponse = {
   ok: true;
+  readingDNA?: ReadingDNA;
+  validation?: { valid: boolean; repairedFields: string[] };
   title: string;
   note: string;
   interestTags: string[];
@@ -444,6 +446,8 @@ export type GeneratedPortraitResponse = {
 export async function generatePortraitClient(payload: {
   answers: { question: string; answer: string }[];
   preferredLanguage?: string;
+  extractedPreferences?: Partial<ReadingDNA>;
+  previousVersion?: number;
 }): Promise<GeneratedPortraitResponse> {
   const res = await fetch("/api/sarvam/portrait", {
     method: "POST",
@@ -502,18 +506,122 @@ export async function generateRecallClient(payload: {
   return data;
 }
 
+export type DiscoveryTurnResponse = {
+  ok: true;
+  fallback?: boolean;
+  turn: number;
+  maxTurns: number;
+  languageCode: string;
+  acknowledgement: string;
+  nextQuestion: string;
+  extractedPreferences: {
+    interests: string[];
+    motivations: string[];
+    preferredStyle: string;
+    readingExperience: ReadingExperience | null;
+    dailyReadingMinutes: number | null;
+    readingBarriers: string[];
+    tonePreference: string;
+  };
+  missingDimensions: string[];
+  readyForPortrait: boolean;
+  validation: { valid: boolean; repairedFields: string[] };
+  model: string;
+  durationMs: number;
+};
+
+export async function runAdaptiveDiscoveryTurnClient(payload: {
+  history: { question: string; answer: string }[];
+  currentQuestion: string;
+  answer: string;
+  languageCode?: string;
+  currentPreferences?: Partial<DiscoveryTurnResponse["extractedPreferences"]>;
+}): Promise<DiscoveryTurnResponse> {
+  const res = await fetch("/api/sarvam/discovery", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | DiscoveryTurnResponse
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Adaptive discovery failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export type FeedbackAnalysisResponse = {
+  ok: true;
+  fallback?: boolean;
+  summary: string;
+  proposedChanges: {
+    addInterests: string[];
+    removeInterests: string[];
+    preferredStyle: string | null;
+    readingExperience: ReadingExperience | null;
+    addBarriers: string[];
+    tonePreference: string | null;
+  };
+  validation: { valid: boolean; repairedFields: string[] };
+  model: string;
+  durationMs: number;
+};
+
+export async function analyzeAuditionFeedbackClient(payload: {
+  book: { title: string; author: string; form?: string; complexity?: string };
+  reaction?: string;
+  topicFit?: string;
+  styleFit?: string;
+  difficultyFit?: string;
+  note?: string;
+  currentDNA?: Partial<ReadingDNA>;
+}): Promise<FeedbackAnalysisResponse> {
+  const res = await fetch("/api/sarvam/feedback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | FeedbackAnalysisResponse
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Feedback analysis failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
+export type DiscoverBooksSources = {
+  googleBooks: { ok: boolean; count: number; error: string | null };
+  openLibrary: { ok: boolean; count: number; error: string | null };
+  fallbackCount: number;
+  totalRaw: number;
+  deduplicated: number;
+};
+
 export async function discoverBooksLiveClient(payload: {
   query?: string;
   interestTags?: string[];
+  readingDNA?: Partial<ReadingDNA>;
   limit?: number;
-}): Promise<{ query: string; books: Book[] }> {
+}): Promise<{ query: string; books: Book[]; sources?: DiscoverBooksSources }> {
   const res = await fetch("/api/books/discover", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   const data = (await res.json().catch(() => null)) as
-    | { ok: true; query: string; books: Book[] }
+    | { ok: true; query: string; books: Book[]; sources?: DiscoverBooksSources }
     | { ok?: false; error?: string }
     | null;
   if (!res.ok || !data || !("ok" in data) || !data.ok) {
@@ -523,7 +631,7 @@ export async function discoverBooksLiveClient(payload: {
         : `Live book search failed (HTTP ${res.status}).`,
     );
   }
-  return { query: data.query, books: data.books };
+  return { query: data.query, books: data.books, sources: data.sources };
 }
 
 export type ClonedVoice = {

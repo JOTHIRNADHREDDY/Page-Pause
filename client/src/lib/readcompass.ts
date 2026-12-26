@@ -1,3 +1,42 @@
+export type ReadingExperience = "beginner" | "casual" | "regular" | "experienced";
+
+export type ReadingStatus = "want_to_read" | "reading" | "paused" | "finished";
+
+export const READING_STATUS_LABELS: Record<ReadingStatus, string> = {
+  want_to_read: "Want to read",
+  reading: "Reading",
+  paused: "Paused",
+  finished: "Finished",
+};
+
+export type ReadingDNA = {
+  readingIdentity: string;
+  note: string;
+  interests: string[];
+  motivations: string[];
+  preferredStyle: string;
+  readingExperience: ReadingExperience;
+  dailyReadingMinutes: number;
+  preferredLanguage: string;
+  readingBarriers: string[];
+  tonePreference: string;
+  readingStyle: string;
+  firstStep: string;
+  searchQueries: string[];
+  version: number;
+  updatedAt: string;
+};
+
+export type AuditionFeedbackEntry = {
+  bookId: string;
+  reaction: string;
+  topicFit?: "match" | "neutral" | "mismatch";
+  styleFit?: "match" | "neutral" | "mismatch";
+  difficultyFit?: "too_easy" | "just_right" | "too_hard";
+  note?: string;
+  updatedAt: string;
+};
+
 export type Answer = { question: string; answer: string };
 export type RecallQuestion = {
   prompt: string;
@@ -20,6 +59,16 @@ export type ReadingSession = {
   bookId: string;
   createdAt: string;
 };
+export type RankedFactorBreakdown = {
+  interests: number;
+  goals: number;
+  style: number;
+  difficulty: number;
+  emotion: number;
+  time: number;
+  exploration: number;
+};
+
 export type Book = {
   id: string;
   title: string;
@@ -35,8 +84,13 @@ export type Book = {
   caveat: string;
   question: string;
   palette: string;
-  source?: "curated" | "openlibrary";
+  source?: "curated" | "openlibrary" | "google_books";
   openLibraryUrl?: string;
+  googleBooksUrl?: string;
+  previewUrl?: string;
+  previewAuthorized?: boolean;
+  rankFactors?: RankedFactorBreakdown;
+  matchReason?: string;
 };
 export type DemoState = {
   answers: Answer[];
@@ -48,8 +102,10 @@ export type DemoState = {
   firstStep?: string;
   searchQueries?: string[];
   portraitGeneratedByAI?: boolean;
+  readingDNA?: ReadingDNA;
   discoveredBooks?: Book[];
   savedBookIds: string[];
+  libraryStatus: Record<string, ReadingStatus>;
   currentBookId: string;
   readingProgress: number;
   dailyGoalMinutes: number;
@@ -58,6 +114,7 @@ export type DemoState = {
   sessions: ReadingSession[];
   reflections: Reflection[];
   feedback: Record<string, string>;
+  auditionFeedback: Record<string, AuditionFeedbackEntry>;
   remindersEnabled: boolean;
   warmMode: boolean;
 };
@@ -149,13 +206,36 @@ export const books: Book[] = [
 
 const todayKey = () => new Date().toLocaleDateString("en-CA");
 
+export function createDefaultReadingDNA(): ReadingDNA {
+  return {
+    readingIdentity: "The Curious Reader",
+    note: "You seem drawn to the places where an idea meets real life. We can keep following that thread—or change direction whenever you like.",
+    interests: ["People & connection", "Ideas becoming action", "The natural world"],
+    motivations: ["Follow genuine curiosity"],
+    preferredStyle: "practical storytelling",
+    readingExperience: "casual",
+    dailyReadingMinutes: 10,
+    preferredLanguage: "en-IN",
+    readingBarriers: [],
+    tonePreference: "calm and reflective",
+    readingStyle: "Start with approachable chapters and leave room to pause.",
+    firstStep: "Try a few quiet pages at a time, with no pace to chase.",
+    searchQueries: ["nature essays", "creative process"],
+    version: 1,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export function createInitialState(): DemoState {
+  const dna = createDefaultReadingDNA();
   return {
     answers: [],
     profileComplete: false,
-    interestTags: ["People & connection", "Ideas becoming action", "The natural world"],
-    portraitNote: "You seem drawn to the places where an idea meets real life. We can keep following that thread—or change direction whenever you like.",
+    interestTags: dna.interests,
+    portraitNote: dna.note,
+    readingDNA: dna,
     savedBookIds: [],
+    libraryStatus: {},
     currentBookId: books[0].id,
     readingProgress: 18,
     dailyGoalMinutes: 10,
@@ -164,8 +244,31 @@ export function createInitialState(): DemoState {
     sessions: [],
     reflections: [],
     feedback: {},
+    auditionFeedback: {},
     remindersEnabled: false,
     warmMode: false,
+  };
+}
+
+export function getActiveReadingDNA(state: DemoState): ReadingDNA {
+  const base = createDefaultReadingDNA();
+  if (state.readingDNA) {
+    return {
+      ...base,
+      ...state.readingDNA,
+      interests: state.interestTags.length ? state.interestTags : state.readingDNA.interests,
+      note: state.portraitNote || state.readingDNA.note,
+    };
+  }
+  return {
+    ...base,
+    readingIdentity: state.portraitTitle || base.readingIdentity,
+    note: state.portraitNote || base.note,
+    interests: state.interestTags.length ? state.interestTags : base.interests,
+    readingStyle: state.readingStyle || base.readingStyle,
+    firstStep: state.firstStep || base.firstStep,
+    searchQueries: state.searchQueries?.length ? state.searchQueries : base.searchQueries,
+    dailyReadingMinutes: state.dailyGoalMinutes || base.dailyReadingMinutes,
   };
 }
 

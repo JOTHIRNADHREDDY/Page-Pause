@@ -104,17 +104,22 @@ Open `http://localhost:3000`.
 Page-Pause/
 ├── api/                         # Vercel serverless functions
 │   ├── _sarvam.ts               # Shared Sarvam AI adapters
+│   ├── _readingSchema.ts        # Reading DNA schema, 7-factor ranking & verified catalogue
 │   ├── books/
-│   │   └── discover.ts          # Token Factory query + Open Library live search
+│   │   └── discover.ts          # Google Books + Open Library + deduplication + explanations
 │   └── sarvam/
 │       ├── health.ts            # Live model status endpoint
+│       ├── discovery.ts         # Adaptive multi-turn discovery + preference extraction
+│       ├── feedback.ts          # Audition feedback → Reading DNA update proposals
 │       ├── voice-turn.ts        # Saaras → Sarvam 105B → Bulbul
-│       ├── portrait.ts          # Sarvam 105B Reading Portrait + /text-lid
+│       ├── portrait.ts          # Sarvam 105B Reading DNA + /text-lid
 │       ├── recall.ts            # Token Factory open-weight Active Recall quiz
 │       ├── prism.ts             # Sarvam Prism (decisions/routing)
 │       ├── translate.ts         # Mayura / Sarvam Translate, transliterate & LID
 │       ├── dictate.ts           # Dictate (book-aware STT)
 │       ├── document.ts          # Document AI (PDF/photo note parsing)
+│       ├── voices.ts            # Content Studio Instant Voice Cloning
+│       ├── cowork-webhook.ts    # Optional signed Cowork webhook receiver
 │       └── speak.ts             # Bulbul TTS for translated text
 ├── client/
 │   ├── public/images/           # Bundled editorial photos

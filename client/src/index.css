@@ -1021,3 +1021,66 @@ h1 em, h2 em, p em { font-weight: 400; }
   .reflection-entry-tools { flex-direction: row; grid-column: 2; grid-row: 1; }
   .voice-studio-row { flex-direction: column; align-items: stretch; }
 }
+
+/* Adaptive Discovery, Reading DNA, Audition Feedback & Library Status */
+.discovery-ack {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin-bottom: 14px; padding: 8px 12px;
+  border-radius: 6px; background: #edf1e7; color: var(--forest);
+  font-size: 11px; line-height: 1.45;
+}
+.extracted-dna-box {
+  margin-top: 22px; padding: 13px 14px;
+  border: 1px solid #d4dccb; border-radius: 8px; background: #f2f5ee;
+}
+.extracted-dna-box p { margin: 6px 0 0; color: #546050; font-size: 10px; }
+.extracted-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.extracted-pills span {
+  padding: 2px 7px; border: 1px solid #c9d4c0; border-radius: 999px;
+  background: var(--paper); color: var(--forest); font-size: 9px;
+}
+.dna-meta-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px;
+  margin-top: 16px; padding: 12px 14px;
+  border-radius: 6px; background: #f6f4ec; border: 1px solid #e1ddd1;
+}
+.dna-meta-grid span { color: #7e8376; font-size: 8px; letter-spacing: .11em; text-transform: uppercase; font-weight: 600; }
+.dna-meta-grid p { margin: 3px 0 0; color: var(--forest); font-size: 11px; }
+.modal-input {
+  display: block; width: 100%; height: 34px; margin-top: 5px; padding: 0 10px;
+  border: 1px solid #d2d0c5; border-radius: 6px; background: #faf8f3;
+  color: var(--charcoal); font-size: 11px;
+}
+.dna-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.dna-form-grid .field-label { margin-bottom: 0; }
+.profile-modal .field-label { margin-bottom: 10px; }
+.status-select-wrap select {
+  display: block; height: 32px; line-height: 32px; padding: 0 9px;
+  border: 1px solid #c9d1c2; border-radius: 6px; background: var(--paper);
+  color: var(--forest); font-size: 10px;
+}
+.library-filters { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 18px; }
+.library-filters button {
+  padding: 5px 11px; border: 1px solid #d4d7cc; border-radius: 999px;
+  background: var(--paper); color: #5f665b; font-size: 10px;
+}
+.library-filters button.selected { background: var(--forest); border-color: var(--forest); color: var(--ivory); }
+.structured-fit-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  margin: 0 0 16px;
+}
+.dna-update-bar { margin: 12px 0 6px; }
+.dna-proposal-card {
+  margin: 12px 0; padding: 14px 16px;
+  border-left: 2px solid var(--amber); border-radius: 0 8px 8px 0;
+  background: #f2f5ee;
+}
+.dna-proposal-card p { margin: 6px 0 8px; color: var(--forest); font-size: 12px; line-height: 1.5; }
+.dna-proposal-diffs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.dna-proposal-diffs span {
+  padding: 2px 8px; border: 1px solid #c7d1bf; border-radius: 999px;
+  background: var(--paper); color: var(--forest); font-size: 9.5px;
+}
+@media (max-width: 700px) {
+  .dna-meta-grid, .dna-form-grid, .structured-fit-grid { grid-template-columns: 1fr; }
+}

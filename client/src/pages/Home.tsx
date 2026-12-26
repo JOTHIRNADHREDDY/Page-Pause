@@ -42,6 +42,7 @@ import SarvamVoicePanel from "@/components/readcompass/SarvamVoicePanel";
 import {
   SARVAM_LANGUAGES,
   TOKEN_FACTORY_MODEL_OPTIONS,
+  analyzeAuditionFeedbackClient,
   blobToWav16k,
   createAudioFromBase64,
   createCustomVoiceClient,
@@ -49,23 +50,34 @@ import {
   generatePortraitClient,
   generateRecallClient,
   languageCodeToLabel,
+  languageLabelToCode,
   listCustomVoicesClient,
   parseDocumentNoteWithSarvam,
+  runAdaptiveDiscoveryTurnClient,
   speakWithClonedVoiceClient,
   summarizeCatalog,
   type ClonedVoice,
+  type DiscoverBooksSources,
+  type DiscoveryTurnResponse,
+  type FeedbackAnalysisResponse,
 } from "@/lib/sarvam";
 import {
+  READING_STATUS_LABELS,
   auditionReactions,
   bookById,
   books,
   createInitialState,
+  getActiveReadingDNA,
   getAdaptiveQuestion,
   loadDemoState,
   mockServices,
   saveDemoState,
+  type AuditionFeedbackEntry,
   type Book,
   type DemoState,
+  type ReadingDNA,
+  type ReadingExperience,
+  type ReadingStatus,
 } from "@/lib/readcompass";
 
 const HERO_FALLBACK = `${import.meta.env.BASE_URL}images/reading-fallback.jpg`;
@@ -274,8 +286,12 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [language, setLanguage] = useState("English");
+  const [adaptiveQuestion, setAdaptiveQuestion] = useState<string>("");
+  const [lastAck, setLastAck] = useState<string>("");
+  const [extracted, setExtracted] = useState<Partial<DiscoveryTurnResponse["extractedPreferences"]>>({});
+  const [validationNote, setValidationNote] = useState<string>("");
   const questionIndex = state.answers.length;
-  const questions = [
+  const fallbackQuestions = [
     "Forget books for a moment. What is something about the world that you genuinely want to understand?",
     getAdaptiveQuestion(state.answers[0]?.answer ?? ""),
     "When you meet a new idea, what helps it stay with you?",
@@ -289,7 +305,11 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
     ["Finding the right book", "Finding a quiet moment", "Knowing where to start"],
     ["Just a few minutes", "Around ten minutes", "Whenever the moment appears"],
   ];
-  const activeQuestion = editing !== null ? state.answers[editing]?.question : questions[questionIndex];
+  const activeQuestion =
+    editing !== null
+      ? state.answers[editing]?.question
+      : adaptiveQuestion || fallbackQuestions[Math.min(questionIndex, fallbackQuestions.length - 1)];
+
   useEffect(() => {
     setDraft(editing !== null ? state.answers[editing]?.answer ?? "" : "");
   }, [editing, questionIndex]);
@@ -304,16 +324,83 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
       toast.success("Your thought has been updated.");
       return;
     }
+
     setLoading(true);
-    await mockServices.acknowledgeDiscoveryTurn();
-    const nextAnswers = [...state.answers, { question: activeQuestion, answer: answer.trim() }];
-    if (nextAnswers.length >= questions.length) {
-      update({ answers: nextAnswers, profileComplete: true });
-      setLoading(false);
-      go("/portrait");
-      return;
+    const trimmed = answer.trim();
+    const nextAnswers = [...state.answers, { question: activeQuestion, answer: trimmed }];
+
+    try {
+      const res = await runAdaptiveDiscoveryTurnClient({
+        history: state.answers,
+        currentQuestion: activeQuestion,
+        answer: trimmed,
+        languageCode: languageLabelToCode(language),
+        currentPreferences: extracted,
+      });
+
+      setLastAck(res.acknowledgement);
+      setExtracted(res.extractedPreferences);
+      setValidationNote(
+        res.fallback
+          ? "Using local fallback question"
+          : res.validation.valid
+            ? `Validated response · ${res.model}`
+            : `Repaired fields: ${res.validation.repairedFields.join(", ")}`,
+      );
+
+      const baseDNA = getActiveReadingDNA(state);
+      const nextDNA: ReadingDNA = {
+        ...baseDNA,
+        interests: res.extractedPreferences.interests.length
+          ? res.extractedPreferences.interests
+          : baseDNA.interests,
+        motivations: res.extractedPreferences.motivations.length
+          ? res.extractedPreferences.motivations
+          : baseDNA.motivations,
+        preferredStyle: res.extractedPreferences.preferredStyle || baseDNA.preferredStyle,
+        readingExperience: res.extractedPreferences.readingExperience ?? baseDNA.readingExperience,
+        dailyReadingMinutes: res.extractedPreferences.dailyReadingMinutes ?? baseDNA.dailyReadingMinutes,
+        readingBarriers: res.extractedPreferences.readingBarriers.length
+          ? res.extractedPreferences.readingBarriers
+          : baseDNA.readingBarriers,
+        tonePreference: res.extractedPreferences.tonePreference || baseDNA.tonePreference,
+        preferredLanguage: res.languageCode || baseDNA.preferredLanguage,
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (res.readyForPortrait || nextAnswers.length >= 5) {
+        update({
+          answers: nextAnswers,
+          interestTags: nextDNA.interests,
+          readingDNA: nextDNA,
+          dailyGoalMinutes: nextDNA.dailyReadingMinutes,
+          profileComplete: true,
+          portraitGeneratedByAI: false,
+        });
+        setLoading(false);
+        go("/portrait");
+        return;
+      }
+
+      setAdaptiveQuestion(res.nextQuestion || fallbackQuestions[Math.min(nextAnswers.length, 4)]);
+      update({
+        answers: nextAnswers,
+        interestTags: nextDNA.interests,
+        readingDNA: nextDNA,
+        dailyGoalMinutes: nextDNA.dailyReadingMinutes,
+      });
+    } catch {
+      await mockServices.acknowledgeDiscoveryTurn();
+      if (nextAnswers.length >= 5) {
+        update({ answers: nextAnswers, profileComplete: true, portraitGeneratedByAI: false });
+        setLoading(false);
+        go("/portrait");
+        return;
+      }
+      setAdaptiveQuestion(fallbackQuestions[Math.min(nextAnswers.length, 4)]);
+      update({ answers: nextAnswers });
     }
-    update({ answers: nextAnswers });
+
     setDraft("");
     setLoading(false);
   };
@@ -326,24 +413,30 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
   return (
     <main className="discovery-page page-frame">
       <button className="back-link" onClick={() => go("/")}><ArrowLeft size={15} /> Back to the beginning</button>
-      <div className="discovery-topline"><SectionLabel number="01">A little conversation</SectionLabel><span className="demo-label"><span /> Live voice · Saaras → Sarvam 105B → Bulbul</span></div>
+      <div className="discovery-topline"><SectionLabel number="01">Adaptive conversation</SectionLabel><span className="demo-label"><span /> Sarvam 105B context · Saaras + Bulbul</span></div>
       <div className="discovery-layout">
         <section className="discovery-main">
           <div className="conversation-progress" aria-label={`Question ${Math.min(questionIndex + 1, 5)} of 5`}>
-            <span className="progress-caption">{editing !== null ? "Making a small change" : `A few gentle prompts · ${Math.min(questionIndex + 1, 5)} of 5`}</span>
+            <span className="progress-caption">{editing !== null ? "Making a small change" : `Adaptive discovery · ${Math.min(questionIndex + 1, 5)} of 5`}</span>
             <div className="progress-line"><span style={{ width: `${editing !== null ? (editing + 1) * 20 : Math.max(10, questionIndex * 20)}%` }} /></div>
           </div>
+          {lastAck && editing === null && (
+            <div className="discovery-ack">
+              <Sparkles size={13} />
+              <span>{lastAck}</span>
+            </div>
+          )}
           <AnimatePresence mode="wait">
-            <motion.div key={`${editing ?? questionIndex}`} className="question-block" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: .24 }}>
+            <motion.div key={`${editing ?? questionIndex}-${activeQuestion.slice(0, 12)}`} className="question-block" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: .24 }}>
               <span className="question-icon"><Leaf size={19} /></span>
               <h1>{activeQuestion}</h1>
-              <p className="question-aside">There’s no right answer. A fragment, a feeling, or a question is plenty.</p>
+              <p className="question-aside">There’s no right answer. Every reply adapts the next question and shapes your Reading DNA.</p>
             </motion.div>
           </AnimatePresence>
           <form className="answer-form" onSubmit={submit}>
             <label htmlFor="discovery-answer" className="sr-only">Your response</label>
             <textarea id="discovery-answer" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Start wherever your thoughts take you…" rows={4} maxLength={600} />
-            <div className="input-meta"><span>Write as much or as little as you like</span><span>{draft.length}/600</span></div>
+            <div className="input-meta"><span>{validationNote || "Write as much or as little as you like"}</span><span>{draft.length}/600</span></div>
             <div className="answer-controls">
               <div className="left-controls">
                 <label className="language-select"><span className="sr-only">Conversation language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label>
@@ -384,8 +477,19 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
           <div className="aside-illustration"><LeafLine /><span className="aside-sun">✳</span></div>
           <p className="aside-quote">“You don’t have to know what you’re looking for yet.”</p>
           <span className="aside-attribution">Just bring a little curiosity.</span>
+          {(extracted.interests?.length || extracted.preferredStyle || extracted.readingBarriers?.length || extracted.dailyReadingMinutes) ? (
+            <div className="extracted-dna-box">
+              <span className="suggestion-heading">Emerging Reading DNA</span>
+              {extracted.interests && extracted.interests.length > 0 && (
+                <div className="extracted-pills">{extracted.interests.map((tag) => <span key={tag}>{tag}</span>)}</div>
+              )}
+              {extracted.preferredStyle && <p><b>Style:</b> {extracted.preferredStyle}</p>}
+              {extracted.dailyReadingMinutes && <p><b>Pace:</b> ~{extracted.dailyReadingMinutes} min/day</p>}
+              {extracted.readingBarriers && extracted.readingBarriers.length > 0 && <p><b>Avoid:</b> {extracted.readingBarriers.join(", ")}</p>}
+            </div>
+          ) : null}
           {state.answers.length > 0 && <div className="previous-answers"><span className="suggestion-heading">Your thoughts so far</span>{state.answers.map((item, index) => <div className="previous-answer" key={`${index}-${item.question}`}><span>{item.question}</span><p>{item.answer}</p><button onClick={() => setEditing(index)} aria-label={`Edit answer ${index + 1}`}><Pencil size={12} /> Edit</button></div>)}</div>}
-          <div className="privacy-note"><span className="privacy-mark"><Check size={13} /></span><span>This is a demo. Your answers stay in this browser and you can clear them any time.</span></div>
+          <div className="privacy-note"><span className="privacy-mark"><Check size={13} /></span><span>Your answers and Reading DNA stay in this browser and can be edited or cleared any time.</span></div>
         </aside>
       </div>
     </main>
@@ -419,29 +523,67 @@ function getPortraitTitle(state: DemoState) {
 }
 
 function Portrait({ state, update, go }: { state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
+  const activeDNA = getActiveReadingDNA(state);
   const [editing, setEditing] = useState(false);
-  const [note, setNote] = useState(state.portraitNote);
+  const [note, setNote] = useState(activeDNA.note);
+  const [identityDraft, setIdentityDraft] = useState(activeDNA.readingIdentity);
+  const [styleDraft, setStyleDraft] = useState(activeDNA.preferredStyle);
+  const [expDraft, setExpDraft] = useState<ReadingExperience>(activeDNA.readingExperience);
+  const [minutesDraft, setMinutesDraft] = useState(activeDNA.dailyReadingMinutes);
+  const [motivationsDraft, setMotivationsDraft] = useState(activeDNA.motivations.join(", "));
+  const [barriersDraft, setBarriersDraft] = useState(activeDNA.readingBarriers.join(", "));
+  const [langDraft, setLangDraft] = useState(activeDNA.preferredLanguage);
   const [generating, setGenerating] = useState(false);
-  const title = getPortraitTitle(state);
+  const title = activeDNA.readingIdentity || getPortraitTitle(state);
+
+  const syncDraftsFromDNA = (dna: ReadingDNA) => {
+    setNote(dna.note);
+    setIdentityDraft(dna.readingIdentity);
+    setStyleDraft(dna.preferredStyle);
+    setExpDraft(dna.readingExperience);
+    setMinutesDraft(dna.dailyReadingMinutes);
+    setMotivationsDraft(dna.motivations.join(", "));
+    setBarriersDraft(dna.readingBarriers.join(", "));
+    setLangDraft(dna.preferredLanguage);
+  };
 
   const generateWithAI = async () => {
     if (!state.answers.length || generating) return;
     setGenerating(true);
     try {
-      const portrait = await generatePortraitClient({ answers: state.answers });
-      update({
-        portraitTitle: portrait.title,
-        portraitNote: portrait.note,
-        interestTags: portrait.interestTags,
+      const portrait = await generatePortraitClient({
+        answers: state.answers,
+        preferredLanguage: activeDNA.preferredLanguage,
+        extractedPreferences: activeDNA,
+        previousVersion: activeDNA.version,
+      });
+      const dna: ReadingDNA = portrait.readingDNA ?? {
+        ...activeDNA,
+        readingIdentity: portrait.title,
+        note: portrait.note,
+        interests: portrait.interestTags,
         readingStyle: portrait.readingStyle,
         firstStep: portrait.firstStep,
         searchQueries: portrait.searchQueries,
+        preferredLanguage: portrait.languageCode,
+        version: activeDNA.version + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      update({
+        readingDNA: dna,
+        portraitTitle: dna.readingIdentity,
+        portraitNote: dna.note,
+        interestTags: dna.interests,
+        readingStyle: dna.readingStyle,
+        firstStep: dna.firstStep,
+        searchQueries: dna.searchQueries,
+        dailyGoalMinutes: dna.dailyReadingMinutes,
         portraitGeneratedByAI: true,
       });
-      setNote(portrait.note);
-      toast.success("Reading portrait shaped with Sarvam 105B.");
+      syncDraftsFromDNA(dna);
+      toast.success(`Reading DNA v${dna.version} shaped with Sarvam 105B.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not refresh portrait right now.");
+      toast.error(err instanceof Error ? err.message : "Could not refresh Reading DNA right now.");
     } finally {
       setGenerating(false);
     }
@@ -451,31 +593,68 @@ function Portrait({ state, update, go }: { state: DemoState; update: (partial: P
     if (state.answers.length > 0 && !state.portraitGeneratedByAI) {
       void generateWithAI();
     }
-    // Run once when arriving with fresh discovery answers
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleInterest = (tag: string) => {
     const exists = state.interestTags.includes(tag);
-    update({ interestTags: exists ? state.interestTags.filter((x) => x !== tag) : [...state.interestTags, tag] });
+    const nextInterests = exists ? state.interestTags.filter((x) => x !== tag) : [...state.interestTags, tag];
+    update({
+      interestTags: nextInterests,
+      readingDNA: { ...activeDNA, interests: nextInterests, updatedAt: new Date().toISOString() },
+    });
   };
+
+  const saveDNAEdit = () => {
+    const nextDNA: ReadingDNA = {
+      ...activeDNA,
+      readingIdentity: identityDraft.trim() || activeDNA.readingIdentity,
+      note: note.trim() || createInitialState().portraitNote,
+      interests: state.interestTags.length ? state.interestTags : activeDNA.interests,
+      preferredStyle: styleDraft.trim() || activeDNA.preferredStyle,
+      readingExperience: expDraft,
+      dailyReadingMinutes: Math.max(5, Math.min(120, Number(minutesDraft) || 10)),
+      motivations: motivationsDraft.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 4),
+      readingBarriers: barriersDraft.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 4),
+      preferredLanguage: langDraft,
+      version: activeDNA.version + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    update({
+      readingDNA: nextDNA,
+      portraitTitle: nextDNA.readingIdentity,
+      portraitNote: nextDNA.note,
+      dailyGoalMinutes: nextDNA.dailyReadingMinutes,
+    });
+    setEditing(false);
+    toast.success(`Reading DNA saved (v${nextDNA.version}).`);
+  };
+
   return (
     <main className="portrait-page page-frame">
       <button className="back-link" onClick={() => go("/discover")}><ArrowLeft size={15} /> Back to your conversation</button>
-      <div className="discovery-topline"><SectionLabel number="02">A first reading portrait</SectionLabel><span className="demo-label"><span /> {generating ? "Shaping with Sarvam 105B…" : state.portraitGeneratedByAI ? "Crafted by Sarvam 105B" : "A starting point, not a label"}</span></div>
-      <div className="portrait-intro"><span className="portrait-overline"><Sparkles size={14} /> Here’s what we’ve discovered together</span><h1>{title}<span className="portrait-period">.</span></h1><p>{state.portraitNote}</p></div>
+      <div className="discovery-topline"><SectionLabel number="02">Reading DNA · v{activeDNA.version}</SectionLabel><span className="demo-label"><span /> {generating ? "Shaping with Sarvam 105B…" : state.portraitGeneratedByAI ? "Crafted by Sarvam 105B" : "A starting point, not a label"}</span></div>
+      <div className="portrait-intro"><span className="portrait-overline"><Sparkles size={14} /> Your editable Reading DNA</span><h1>{title}<span className="portrait-period">.</span></h1><p>{activeDNA.note}</p></div>
       <div className="portrait-feature">
-        <div className="portrait-map-panel"><div className="map-heading"><span>YOUR LIVING CURIOSITY MAP</span><span>01 — GROWING</span></div><CuriosityMap tags={state.interestTags} /><div className="map-caption"><Leaf size={14} /><span>Your interests can shift and branch as you do.</span></div></div>
+        <div className="portrait-map-panel"><div className="map-heading"><span>YOUR LIVING CURIOSITY MAP</span><span>V{activeDNA.version} — GROWING</span></div><CuriosityMap tags={state.interestTags} /><div className="map-caption"><Leaf size={14} /><span>Your interests can shift and branch as you do.</span></div></div>
         <div className="portrait-notes">
-          <div className="portrait-section-head"><span className="eyebrow">THE THREADS WE HEARD</span><div className="portrait-head-actions">{state.answers.length > 0 && <button className="text-link" disabled={generating} onClick={() => void generateWithAI()}><RefreshCw size={12} /> {generating ? "Refreshing…" : "Refresh with AI"}</button>}<button className="text-link" onClick={() => setEditing(true)}><Pencil size={13} /> Refine</button></div></div>
+          <div className="portrait-section-head"><span className="eyebrow">THE THREADS WE HEARD</span><div className="portrait-head-actions">{state.answers.length > 0 && <button className="text-link" disabled={generating} onClick={() => void generateWithAI()}><RefreshCw size={12} /> {generating ? "Refreshing…" : "Refresh with AI"}</button>}<button className="text-link" onClick={() => { syncDraftsFromDNA(activeDNA); setEditing(true); }}><Pencil size={13} /> Edit Reading DNA</button></div></div>
           <h2>Things that seem to draw you in</h2>
           <div className="interest-list">{state.interestTags.map((tag) => <span className="interest-pill" key={tag}><span />{tag}</span>)}</div>
+          <div className="dna-meta-grid">
+            <div><span>STYLE</span><p>{activeDNA.preferredStyle}</p></div>
+            <div><span>EXPERIENCE</span><p>{activeDNA.readingExperience}</p></div>
+            <div><span>DAILY PACE</span><p>{activeDNA.dailyReadingMinutes} min / day</p></div>
+            <div><span>LANGUAGE</span><p>{languageCodeToLabel(activeDNA.preferredLanguage)}</p></div>
+            {activeDNA.motivations.length > 0 && <div><span>MOTIVATIONS</span><p>{activeDNA.motivations.join(" · ")}</p></div>}
+            {activeDNA.readingBarriers.length > 0 && <div><span>AVOID / BARRIERS</span><p>{activeDNA.readingBarriers.join(" · ")}</p></div>}
+          </div>
           <div className="evidence-note"><span className="evidence-mark">“</span><div><span>From your own words</span><p>{state.answers[0]?.answer ? `“${state.answers[0].answer}”` : "You gave yourself permission to leave a question open."}</p></div></div>
-          <div className="portrait-observations"><div><span>HOW YOU MIGHT LIKE TO READ</span><p>{state.readingStyle || "Start with a story or a vivid example; leave room to pause and follow a thought."}</p></div><div><span>A GENTLE FIRST STEP</span><p>{state.firstStep || "Try a short chapter, essay, or a few pages at a time. No pace to keep up with."}</p></div></div>
+          <div className="portrait-observations"><div><span>HOW YOU MIGHT LIKE TO READ</span><p>{activeDNA.readingStyle}</p></div><div><span>A GENTLE FIRST STEP</span><p>{activeDNA.firstStep}</p></div></div>
         </div>
       </div>
-      <div className="portrait-bottom"><p>This portrait is a living sketch, not a personality test. Keep what feels true; change what doesn’t.</p><div className="portrait-bottom-actions"><button className="button-dark-outline" onClick={() => { update({ answers: [], profileComplete: false, portraitGeneratedByAI: false }); go("/discover"); }}>Retake discovery</button><button className="button-primary" onClick={() => go("/explore")}>See what might meet you here <ArrowRight size={16} /></button></div></div>
-      {editing && <div className="modal-backdrop" role="presentation" onClick={() => setEditing(false)}><section className="profile-modal" role="dialog" aria-modal="true" aria-labelledby="edit-portrait-title" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setEditing(false)} aria-label="Close"><X size={18} /></button><span className="eyebrow">YOUR READING PORTRAIT</span><h2 id="edit-portrait-title">Keep what feels like you.</h2><p className="modal-copy">These are possibilities, not boxes. Choose the threads you want to follow.</p><div className="interest-options">{INTEREST_OPTIONS.map((tag) => <button key={tag} className={state.interestTags.includes(tag) ? "selected" : ""} onClick={() => toggleInterest(tag)}><span>{state.interestTags.includes(tag) ? <Check size={12} /> : <Plus size={12} />}</span>{tag}</button>)}</div><label className="field-label" htmlFor="portrait-note">A note to yourself</label><textarea id="portrait-note" className="modal-textarea" value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={240} /><div className="modal-actions"><button className="text-link" onClick={() => setEditing(false)}>Cancel</button><button className="button-primary" onClick={() => { update({ portraitNote: note.trim() || createInitialState().portraitNote }); setEditing(false); toast.success("Your portrait has been refined."); }}>Save my changes <Check size={15} /></button></div></section></div>}
+      <div className="portrait-bottom"><p>Reading DNA is an editable preference sketch, not a psychological test. Keep what feels true; change what doesn’t.</p><div className="portrait-bottom-actions"><button className="button-dark-outline" onClick={() => { update({ answers: [], profileComplete: false, portraitGeneratedByAI: false }); go("/discover"); }}>Retake discovery</button><button className="button-primary" onClick={() => go("/explore")}>See what might meet you here <ArrowRight size={16} /></button></div></div>
+      {editing && <div className="modal-backdrop" role="presentation" onClick={() => setEditing(false)}><section className="profile-modal" role="dialog" aria-modal="true" aria-labelledby="edit-portrait-title" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setEditing(false)} aria-label="Close"><X size={18} /></button><span className="eyebrow">EDIT READING DNA · V{activeDNA.version}</span><h2 id="edit-portrait-title">Keep what feels like you.</h2><p className="modal-copy">Every preference here directly shapes book search, ranking, and explanations.</p><label className="field-label" htmlFor="dna-identity">Reading identity</label><input id="dna-identity" className="modal-input" type="text" value={identityDraft} onChange={(e) => setIdentityDraft(e.target.value)} maxLength={64} /><div className="interest-options">{INTEREST_OPTIONS.map((tag) => <button key={tag} className={state.interestTags.includes(tag) ? "selected" : ""} onClick={() => toggleInterest(tag)}><span>{state.interestTags.includes(tag) ? <Check size={12} /> : <Plus size={12} />}</span>{tag}</button>)}</div><div className="dna-form-grid"><label className="field-label">Preferred style<input className="modal-input" type="text" value={styleDraft} onChange={(e) => setStyleDraft(e.target.value)} placeholder="e.g. practical storytelling" /></label><label className="field-label">Experience<select className="modal-input" value={expDraft} onChange={(e) => setExpDraft(e.target.value as ReadingExperience)}><option value="beginner">Beginner</option><option value="casual">Casual</option><option value="regular">Regular</option><option value="experienced">Experienced</option></select></label><label className="field-label">Daily minutes<input className="modal-input" type="number" min={5} max={120} value={minutesDraft} onChange={(e) => setMinutesDraft(Number(e.target.value))} /></label><label className="field-label">Language<select className="modal-input" value={langDraft} onChange={(e) => setLangDraft(e.target.value)}>{SARVAM_LANGUAGES.filter((l) => l.code !== "unknown").map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}</select></label></div><label className="field-label">Motivations <span>comma-separated</span><input className="modal-input" type="text" value={motivationsDraft} onChange={(e) => setMotivationsDraft(e.target.value)} placeholder="e.g. build meaningful products, slow down" /></label><label className="field-label">Reading barriers <span>comma-separated</span><input className="modal-input" type="text" value={barriersDraft} onChange={(e) => setBarriersDraft(e.target.value)} placeholder="e.g. dense academic prose" /></label><label className="field-label" htmlFor="portrait-note">A note to yourself</label><textarea id="portrait-note" className="modal-textarea" value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={320} /><div className="modal-actions"><button className="text-link" onClick={() => setEditing(false)}>Cancel</button><button className="button-primary" onClick={saveDNAEdit}>Save Reading DNA <Check size={15} /></button></div></section></div>}
     </main>
   );
 }
@@ -489,6 +668,7 @@ function Explore({ state, update, go }: ExploreProps) {
   const [searchQuery, setSearchQuery] = useState(state.searchQueries?.[0] ?? "");
   const [searchingLive, setSearchingLive] = useState(false);
   const [liveLabel, setLiveLabel] = useState("");
+  const [liveSources, setLiveSources] = useState<DiscoverBooksSources | null>(null);
   const allBooks = useMemo(() => [...books, ...(state.discoveredBooks ?? [])], [state.discoveredBooks]);
   useEffect(() => { let alive = true; void mockServices.getBookShelf().then((items) => { if (alive) setShelf(items); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; }; }, []);
   const runLiveSearch = async (event?: FormEvent) => {
@@ -496,15 +676,18 @@ function Explore({ state, update, go }: ExploreProps) {
     if (searchingLive) return;
     setSearchingLive(true);
     try {
+      const activeDNA = getActiveReadingDNA(state);
       const res = await discoverBooksLiveClient({
         query: searchQuery.trim() || undefined,
         interestTags: state.interestTags,
+        readingDNA: activeDNA,
         limit: 4,
       });
       if (res.books.length) {
         update({ discoveredBooks: res.books });
         setLiveLabel(res.query);
-        toast.success(`Found ${res.books.length} books on Open Library for “${res.query}”.`);
+        setLiveSources(res.sources ?? null);
+        toast.success(`Ranked ${res.books.length} books for “${res.query}”.`);
       } else {
         toast.info("No matching books found. Try another short phrase.");
       }
@@ -545,8 +728,16 @@ function Explore({ state, update, go }: ExploreProps) {
       {state.discoveredBooks && state.discoveredBooks.length > 0 && (
         <section className="shelf-section">
           <div className="shelf-heading">
-            <div><span className="shelf-index">LIVE · OPEN LIBRARY</span><h2>{liveLabel ? `Matched to “${liveLabel}”` : "Found for your curiosity"}</h2><p>Real editions fetched from Open Library based on your reading threads.</p></div>
-            <button type="button" className="text-link" onClick={() => { update({ discoveredBooks: [] }); setLiveLabel(""); setSearchQuery(""); }}>Clear results <X size={13} /></button>
+            <div>
+              <span className="shelf-index">PERSONALIZED · GOOGLE BOOKS + OPEN LIBRARY</span>
+              <h2>{liveLabel ? `Ranked for “${liveLabel}”` : "Found for your curiosity"}</h2>
+              <p>
+                {liveSources
+                  ? `Sources: ${liveSources.openLibrary.count} Open Library · ${liveSources.googleBooks.count} Google Books${liveSources.fallbackCount ? ` · ${liveSources.fallbackCount} verified catalogue` : ""} · ${liveSources.deduplicated} after deduplication.`
+                  : "Ranked against your Reading DNA across interests, goals, style, difficulty, tone, and time."}
+              </p>
+            </div>
+            <button type="button" className="text-link" onClick={() => { update({ discoveredBooks: [] }); setLiveLabel(""); setLiveSources(null); setSearchQuery(""); }}>Clear results <X size={13} /></button>
           </div>
           <div className="book-row">
             {state.discoveredBooks.map((book) => (
@@ -578,35 +769,165 @@ function BookCard({ book, saved, compared, onOpen, onSave, onCompare }: { book: 
 function BookDetail({ book, state, update, go }: { book: Book; state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
   const saved = state.savedBookIds.includes(book.id);
   const isCurrent = state.currentBookId === book.id;
+  const readingStatus: ReadingStatus = state.libraryStatus?.[book.id] ?? (isCurrent ? "reading" : "want_to_read");
+  const setStatus = (nextStatus: ReadingStatus) => {
+    const nextSaved = saved ? state.savedBookIds : [...state.savedBookIds, book.id];
+    update({
+      savedBookIds: nextSaved,
+      libraryStatus: { ...(state.libraryStatus ?? {}), [book.id]: nextStatus },
+      ...(nextStatus === "reading" ? { currentBookId: book.id } : {}),
+    });
+    toast.success(`Marked “${book.title}” as ${READING_STATUS_LABELS[nextStatus]}.`);
+  };
+  const previewHref = book.previewUrl ?? book.googleBooksUrl ?? book.openLibraryUrl;
   return (
     <main className="book-detail-page page-frame">
       <button className="back-link" onClick={() => go("/explore")}><ArrowLeft size={15} /> Back to the bookshop</button>
-      <div className="detail-layout"><div className="detail-cover-wrap"><BookCover book={book} className="detail-cover" /><span className="cover-caption">{isCurrent ? "Currently reading" : "A possibility to explore"}</span></div><div className="detail-copy"><span className="eyebrow">{book.shelf}</span><h1>{book.title}</h1><p className="detail-author">by {book.author} <span>·</span> {book.year}</p><p className="detail-intro">{book.description}</p><div className="metadata-line"><span>{book.form}</span><span>{book.complexity.split(";")[0]}</span></div><div className="detail-main-actions"><button className="button-primary" onClick={() => go(`/audition/${book.id}`)}>Try a Book Audition <ArrowRight size={16} /></button><button className={`save-detail ${saved ? "saved" : ""}`} onClick={() => update({ savedBookIds: saved ? state.savedBookIds.filter((id) => id !== book.id) : [...state.savedBookIds, book.id] })}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}{saved ? "In your library" : "Save for later"}</button><button className="text-link" onClick={() => { update({ currentBookId: book.id, savedBookIds: saved ? state.savedBookIds : [...state.savedBookIds, book.id] }); toast.success(`Now reading “${book.title}”.`); }}>{isCurrent ? "Currently reading" : "Set as reading"}</button>{book.openLibraryUrl && <a className="text-link" href={book.openLibraryUrl} target="_blank" rel="noreferrer">Open Library <ExternalLink size={13} /></a>}</div><BookTranslateBar title={book.title} text={`${book.description} ${book.resonates}`} /><span className="metadata-honesty">{book.source === "openlibrary" ? "Edition metadata fetched live from Open Library. Check the listing for authorized previews." : "Curated editorial note. No unauthorized book excerpt is reproduced here."}</span></div></div>
+      <div className="detail-layout"><div className="detail-cover-wrap"><BookCover book={book} className="detail-cover" /><span className="cover-caption">{isCurrent ? "Currently reading" : book.source === "google_books" ? "Google Books edition" : book.source === "openlibrary" ? "Open Library edition" : "Verified curated pick"}</span></div><div className="detail-copy"><span className="eyebrow">{book.shelf}</span><h1>{book.title}</h1><p className="detail-author">by {book.author} <span>·</span> {book.year}</p><p className="detail-intro">{book.description}</p><div className="metadata-line"><span>{book.form}</span><span>{book.complexity.split(";")[0]}</span>{book.rankFactors && <span>Interests · Style · Pace matched</span>}</div><div className="detail-main-actions"><button className="button-primary" onClick={() => go(`/audition/${book.id}`)}>Try a Book Audition <ArrowRight size={16} /></button><button className={`save-detail ${saved ? "saved" : ""}`} onClick={() => update({ savedBookIds: saved ? state.savedBookIds.filter((id) => id !== book.id) : [...state.savedBookIds, book.id] })}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}{saved ? "In your library" : "Save for later"}</button><label className="status-select-wrap"><span className="sr-only">Reading status</span><select value={readingStatus} onChange={(e) => setStatus(e.target.value as ReadingStatus)}>{(Object.keys(READING_STATUS_LABELS) as ReadingStatus[]).map((k) => <option key={k} value={k}>{READING_STATUS_LABELS[k]}</option>)}</select></label>{previewHref && <a className="text-link" href={previewHref} target="_blank" rel="noreferrer">{book.previewAuthorized ? "Authorized preview" : "View edition"} <ExternalLink size={13} /></a>}</div><BookTranslateBar title={book.title} text={`${book.description} ${book.resonates}`} /><span className="metadata-honesty">{book.source === "openlibrary" ? "Edition metadata fetched live from Open Library." : book.source === "google_books" ? "Edition metadata fetched live from Google Books." : "Verified local catalogue entry. No unauthorized excerpt is reproduced."}</span></div></div>
       <div className="detail-reading-notes"><section><span className="eyebrow">WHY THIS MIGHT SPEAK TO YOU</span><p>{book.resonates}</p></section><section><span className="eyebrow">WHAT READING IT FEELS LIKE</span><p>{book.experience}</p></section><section><span className="eyebrow">A THOUGHTFUL CAVEAT</span><p>{book.caveat}</p></section><section><span className="eyebrow">STYLE &amp; PACE</span><p>{book.complexity}</p><p className="detail-meta-inline">{book.form}</p></section><section className="detail-question"><span className="eyebrow">A QUESTION WORTH KEEPING</span><p>“{book.question}”</p><button className="text-link" onClick={() => go("/reflect")}>Carry this to Reflection Studio <ArrowRight size={14} /></button></section></div>
     </main>
   );
 }
 
 function Audition({ book, state, update, go }: { book: Book; state: DemoState; update: (partial: Partial<DemoState>) => void; go: (path: string) => void }) {
-  const [reaction, setReaction] = useState(state.feedback[book.id] ?? "");
-  const [note, setNote] = useState("");
+  const prevFeedback = state.auditionFeedback?.[book.id];
+  const [reaction, setReaction] = useState(prevFeedback?.reaction ?? state.feedback[book.id] ?? "");
+  const [topicFit, setTopicFit] = useState<AuditionFeedbackEntry["topicFit"]>(prevFeedback?.topicFit);
+  const [styleFit, setStyleFit] = useState<AuditionFeedbackEntry["styleFit"]>(prevFeedback?.styleFit);
+  const [difficultyFit, setDifficultyFit] = useState<AuditionFeedbackEntry["difficultyFit"]>(prevFeedback?.difficultyFit);
+  const [note, setNote] = useState(prevFeedback?.note ?? "");
   const [fontScale, setFontScale] = useState(1);
   const [warm, setWarm] = useState(false);
+  const [analyzingDNA, setAnalyzingDNA] = useState(false);
+  const [proposal, setProposal] = useState<FeedbackAnalysisResponse | null>(null);
+
+  const persistFeedback = (override?: Partial<AuditionFeedbackEntry>) => {
+    const entry: AuditionFeedbackEntry = {
+      bookId: book.id,
+      reaction: override?.reaction ?? reaction,
+      topicFit: override?.topicFit ?? topicFit,
+      styleFit: override?.styleFit ?? styleFit,
+      difficultyFit: override?.difficultyFit ?? difficultyFit,
+      note: override?.note ?? note,
+      updatedAt: new Date().toISOString(),
+    };
+    update({
+      feedback: { ...state.feedback, [book.id]: entry.reaction },
+      auditionFeedback: { ...(state.auditionFeedback ?? {}), [book.id]: entry },
+    });
+  };
+
   const choose = (value: string) => {
     setReaction(value);
-    update({ feedback: { ...state.feedback, [book.id]: value } });
+    persistFeedback({ reaction: value });
     toast.success("Your reaction is a useful discovery. No book is a wrong fit.");
   };
+
+  const interpretFeedback = async () => {
+    if (!reaction && !note.trim() && !topicFit && !styleFit && !difficultyFit) {
+      toast.info("Choose a reaction or add a short note first.");
+      return;
+    }
+    persistFeedback();
+    setAnalyzingDNA(true);
+    try {
+      const res = await analyzeAuditionFeedbackClient({
+        book: { title: book.title, author: book.author, form: book.form, complexity: book.complexity },
+        reaction,
+        topicFit,
+        styleFit,
+        difficultyFit,
+        note: note.trim(),
+        currentDNA: getActiveReadingDNA(state),
+      });
+      setProposal(res);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not interpret feedback right now.");
+    } finally {
+      setAnalyzingDNA(false);
+    }
+  };
+
+  const applyProposedDNA = () => {
+    if (!proposal) return;
+    const base = getActiveReadingDNA(state);
+    const removeSet = new Set(proposal.proposedChanges.removeInterests.map((s) => s.toLowerCase()));
+    const mergedInterests = Array.from(
+      new Set([
+        ...base.interests.filter((i) => !removeSet.has(i.toLowerCase())),
+        ...proposal.proposedChanges.addInterests,
+      ]),
+    ).slice(0, 6);
+    const mergedBarriers = Array.from(
+      new Set([...base.readingBarriers, ...proposal.proposedChanges.addBarriers]),
+    ).slice(0, 4);
+
+    const nextDNA: ReadingDNA = {
+      ...base,
+      interests: mergedInterests,
+      readingBarriers: mergedBarriers,
+      preferredStyle: proposal.proposedChanges.preferredStyle || base.preferredStyle,
+      readingExperience: proposal.proposedChanges.readingExperience ?? base.readingExperience,
+      tonePreference: proposal.proposedChanges.tonePreference || base.tonePreference,
+      version: base.version + 1,
+      updatedAt: new Date().toISOString(),
+    };
+
+    update({
+      readingDNA: nextDNA,
+      interestTags: nextDNA.interests,
+    });
+    setProposal(null);
+    toast.success(`Reading DNA updated to v${nextDNA.version}.`);
+  };
+
+  const previewHref = book.previewUrl ?? book.googleBooksUrl ?? book.openLibraryUrl;
+
   return (
     <main className={`audition-page page-frame ${warm ? "audition-warm" : ""}`}>
       <button className="back-link" onClick={() => go(`/books/${book.id}`)}><ArrowLeft size={15} /> Back to {book.title}</button>
       <div className="discovery-topline"><SectionLabel number="04">Book Audition</SectionLabel><span className="demo-label"><span /> Original description · not a book excerpt</span></div>
-      <div className="audition-heading"><div><span className="eyebrow">A QUIET FIRST IMPRESSION</span><h1>Spend a moment<br />with <em>{book.title}.</em></h1></div><div className="audition-tools"><button onClick={() => setFontScale((value) => value >= 1.2 ? .9 : +(value + .1).toFixed(1))} aria-label="Adjust text size">Aa <span>Text size</span></button><button onClick={() => setWarm((value) => !value)} aria-pressed={warm} aria-label="Toggle warm reading theme"><Moon size={15} /> <span>Warm page</span></button></div></div>
+      <div className="audition-heading"><div><span className="eyebrow">A QUIET FIRST IMPRESSION</span><h1>Spend a moment<br />with <em>{book.title}.</em></h1></div><div className="audition-tools"><button onClick={() => setFontScale((value) => value >= 1.2 ? .9 : +(value + .1).toFixed(1))} aria-label="Adjust text size">Aa <span>Text size</span></button><button onClick={() => setWarm((value) => !value)} aria-pressed={warm} aria-label="Toggle warm reading theme"><Moon size={15} /> <span>Warm page</span></button>{previewHref && <a className="sarvam-mini-button" href={previewHref} target="_blank" rel="noreferrer"><ExternalLink size={12} /> {book.previewAuthorized ? "Authorized preview" : "Edition"}</a>}</div></div>
       <div className="audition-reading-surface" style={{ "--reader-scale": fontScale } as CSSProperties}>
         <img src={AUDITION_IMAGE} alt="A book and tea on a sunlit reading table" className="audition-photo" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = AUDITION_FALLBACK; }} />
-        <div className="audition-text"><span className="eyebrow">AN ORIGINAL ORIENTATION — NOT EXCERPTED TEXT</span><h2>{book.title}</h2><p className="audition-byline">A few thoughts on the kind of reading experience this book offers</p><div className="reader-rule" /><p>{book.description}</p><p>{book.experience}</p><BookTranslateBar title={book.title} text={`${book.description} ${book.experience}`} /><p className="reader-note">This demo does not reproduce the book’s text. An authorized publisher preview can be added when available.</p><div className="reader-footer"><span>Take your time</span><span>01 / 01 · orientation</span></div></div>
+        <div className="audition-text"><span className="eyebrow">AN ORIGINAL ORIENTATION — NOT EXCERPTED TEXT</span><h2>{book.title}</h2><p className="audition-byline">A few thoughts on the kind of reading experience this book offers</p><div className="reader-rule" /><p>{book.description}</p><p>{book.experience}</p><BookTranslateBar title={book.title} text={`${book.description} ${book.experience}`} /><p className="reader-note">This app never fabricates book excerpts. Use the authorized preview link when available.</p><div className="reader-footer"><span>Take your time</span><span>01 / 01 · orientation</span></div></div>
       </div>
-      <section className="reaction-section"><div className="reaction-heading"><div><span className="eyebrow">WHEN YOU’RE READY</span><h2>How did that experience feel?</h2><p>There’s no wrong reaction—even “not today” helps you find your way.</p></div></div><div className="reaction-options">{auditionReactions.map((option) => <button key={option} className={reaction === option ? "selected" : ""} onClick={() => choose(option)}>{reaction === option && <Check size={13} />}{option}</button>)}</div><label htmlFor="audition-note" className="field-label">Anything else you noticed? <span>optional</span></label><textarea id="audition-note" className="reflection-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="A word, a feeling, a question…" rows={3} /><SarvamVoicePanel mode="audition" language="Auto-detect" textDraft={note || reaction} onTranscript={(transcript) => setNote(transcript)} context={{ bookTitle: book.title, bookAuthor: book.author, interestTags: state.interestTags, catalogSummary: summarizeCatalog(books) }} voiceLabel="Speak your reaction" askLabel="Reflect with Sarvam" enablePrism compact /><div className="reaction-actions"><button className="text-link" onClick={() => { if (note.trim() && !window.confirm("Leave without keeping your note about this book?")) return; go("/explore"); }}>Try another direction <ArrowRight size={14} /></button><button className="button-primary" onClick={() => { if (!state.savedBookIds.includes(book.id)) update({ savedBookIds: [...state.savedBookIds, book.id] }); if (note.trim()) update({ reflections: [{ id: crypto.randomUUID(), text: note.trim(), bookId: book.id, createdAt: new Date().toISOString() }, ...state.reflections] }); toast.success("The book is waiting in your library whenever you are."); go("/library"); }}>Keep this possibility <Bookmark size={15} /></button></div></section>
+      <section className="reaction-section">
+        <div className="reaction-heading"><div><span className="eyebrow">WHEN YOU’RE READY</span><h2>How did that experience feel?</h2><p>There’s no wrong reaction—even “not today” refines your Reading DNA.</p></div></div>
+        <div className="reaction-options">{auditionReactions.map((option) => <button key={option} className={reaction === option ? "selected" : ""} onClick={() => choose(option)}>{reaction === option && <Check size={13} />}{option}</button>)}</div>
+        <div className="structured-fit-grid">
+          <label className="field-label">Topic fit<select className="modal-input" value={topicFit ?? ""} onChange={(e) => { const v = (e.target.value || undefined) as AuditionFeedbackEntry["topicFit"]; setTopicFit(v); persistFeedback({ topicFit: v }); }}><option value="">Unset</option><option value="match">Exciting match</option><option value="neutral">Neutral</option><option value="mismatch">Not my curiosity</option></select></label>
+          <label className="field-label">Writing style<select className="modal-input" value={styleFit ?? ""} onChange={(e) => { const v = (e.target.value || undefined) as AuditionFeedbackEntry["styleFit"]; setStyleFit(v); persistFeedback({ styleFit: v }); }}><option value="">Unset</option><option value="match">Feels comfortable</option><option value="neutral">Okay</option><option value="mismatch">Doesn’t click</option></select></label>
+          <label className="field-label">Difficulty<select className="modal-input" value={difficultyFit ?? ""} onChange={(e) => { const v = (e.target.value || undefined) as AuditionFeedbackEntry["difficultyFit"]; setDifficultyFit(v); persistFeedback({ difficultyFit: v }); }}><option value="">Unset</option><option value="too_easy">Too light</option><option value="just_right">Just right</option><option value="too_hard">Too dense</option></select></label>
+        </div>
+        <label htmlFor="audition-note" className="field-label">Anything else you noticed? <span>optional</span></label>
+        <textarea id="audition-note" className="reflection-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="A word, a feeling, a question…" rows={3} />
+        <div className="dna-update-bar">
+          <button type="button" className="button-dark-outline" disabled={analyzingDNA} onClick={() => void interpretFeedback()}>
+            <Sparkles size={14} /> {analyzingDNA ? "Interpreting feedback…" : "Refine my Reading DNA from this"}
+          </button>
+        </div>
+        {proposal && (
+          <div className="dna-proposal-card">
+            <span className="eyebrow">SUGGESTED READING DNA UPDATE · {proposal.model.toUpperCase()}</span>
+            <p>{proposal.summary}</p>
+            <div className="dna-proposal-diffs">
+              {proposal.proposedChanges.addInterests.length > 0 && <span>+ Interests: {proposal.proposedChanges.addInterests.join(", ")}</span>}
+              {proposal.proposedChanges.removeInterests.length > 0 && <span>− Interests: {proposal.proposedChanges.removeInterests.join(", ")}</span>}
+              {proposal.proposedChanges.preferredStyle && <span>Style → {proposal.proposedChanges.preferredStyle}</span>}
+              {proposal.proposedChanges.readingExperience && <span>Experience → {proposal.proposedChanges.readingExperience}</span>}
+              {proposal.proposedChanges.addBarriers.length > 0 && <span>+ Barrier: {proposal.proposedChanges.addBarriers.join(", ")}</span>}
+              {proposal.proposedChanges.tonePreference && <span>Tone → {proposal.proposedChanges.tonePreference}</span>}
+            </div>
+            <div className="recall-review-row">
+              <button type="button" className="sarvam-mini-button" onClick={() => setProposal(null)}>Keep current DNA</button>
+              <button type="button" className="button-primary reflection-save-btn" onClick={applyProposedDNA}><Check size={13} /> Approve update</button>
+            </div>
+          </div>
+        )}
+        <SarvamVoicePanel mode="audition" language="Auto-detect" textDraft={note || reaction} onTranscript={(transcript) => setNote(transcript)} context={{ bookTitle: book.title, bookAuthor: book.author, interestTags: state.interestTags, catalogSummary: summarizeCatalog(books) }} voiceLabel="Speak your reaction" askLabel="Reflect with Sarvam" enablePrism compact />
+        <div className="reaction-actions"><button className="text-link" onClick={() => { if (note.trim() && !window.confirm("Leave without keeping your note about this book?")) return; go("/explore"); }}>Try another direction <ArrowRight size={14} /></button><button className="button-primary" onClick={() => { persistFeedback(); if (!state.savedBookIds.includes(book.id)) update({ savedBookIds: [...state.savedBookIds, book.id], libraryStatus: { ...(state.libraryStatus ?? {}), [book.id]: "want_to_read" } }); if (note.trim()) update({ reflections: [{ id: crypto.randomUUID(), text: note.trim(), bookId: book.id, createdAt: new Date().toISOString() }, ...state.reflections] }); toast.success("The book is waiting in your library whenever you are."); go("/library"); }}>Keep this possibility <Bookmark size={15} /></button></div>
+      </section>
     </main>
   );
 }
@@ -627,11 +948,30 @@ function SanctuaryHome({ state, update, go }: ExploreProps) {
 }
 
 function Library({ state, update, go }: ExploreProps) {
+  const [filter, setFilter] = useState<"all" | ReadingStatus>("all");
   const allBooks = [...books, ...(state.discoveredBooks ?? [])];
-  const saved = allBooks.filter((book) => state.savedBookIds.includes(book.id));
+  const getStatus = (id: string): ReadingStatus => state.libraryStatus?.[id] ?? (state.currentBookId === id ? "reading" : "want_to_read");
+  const savedAll = allBooks.filter((book) => state.savedBookIds.includes(book.id));
+  const saved = filter === "all" ? savedAll : savedAll.filter((b) => getStatus(b.id) === filter);
+  const setStatus = (id: string, nextStatus: ReadingStatus) => {
+    update({
+      libraryStatus: { ...(state.libraryStatus ?? {}), [id]: nextStatus },
+      ...(nextStatus === "reading" ? { currentBookId: id } : {}),
+    });
+    toast.success(`Status saved: ${READING_STATUS_LABELS[nextStatus]}.`);
+  };
   return (
-    <main className="library-page page-frame"><div className="page-heading-row"><div><SectionLabel number="05">Your personal shelves</SectionLabel><h1>A place for <em>possibilities.</em></h1><p>Books can wait here until you feel like meeting them.</p></div><span className="library-count"><BookMarked size={17} /> {saved.length} {saved.length === 1 ? "book" : "books"}</span></div>
-      {saved.length ? <div className="library-shelf">{saved.map((book) => <article className="library-book" key={book.id}><button className="library-cover-button" onClick={() => go(`/books/${book.id}`)}><BookCover book={book} /></button><div className="library-book-copy"><span className="eyebrow">{book.shelf}</span><h2>{book.title}</h2><p className="continue-author">{book.author}</p><p>{book.resonates}</p><div className="library-book-actions"><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Get to know it <ArrowRight size={14} /></button><button className="text-link muted-action" onClick={() => go(`/audition/${book.id}`)}>Book Audition <ArrowRight size={13} /></button><button className="text-link muted-action" onClick={() => { update({ currentBookId: book.id }); toast.success(`Now reading “${book.title}”.`); }}>{state.currentBookId === book.id ? "Reading now" : "Set as reading"}</button><button className="remove-saved" onClick={() => { update({ savedBookIds: state.savedBookIds.filter((id) => id !== book.id) }); toast("Removed from your shelves."); }}><Trash2 size={14} /> Remove</button></div></div></article>)}</div> : <div className="empty-shelf"><div className="empty-mark"><BookOpen size={27} /></div><span className="eyebrow">AN OPEN PAGE</span><h2>Your shelves are ready when you are.</h2><p>Explore a few thoughtful possibilities, then save the ones you’d like to return to. Nothing needs to be decided today.</p><button className="button-primary" onClick={() => go("/explore")}>Explore a little <ArrowRight size={15} /></button></div>}
+    <main className="library-page page-frame"><div className="page-heading-row"><div><SectionLabel number="05">Your personal shelves</SectionLabel><h1>A place for <em>possibilities.</em></h1><p>Books can wait here until you feel like meeting them.</p></div><span className="library-count"><BookMarked size={17} /> {savedAll.length} {savedAll.length === 1 ? "book" : "books"}</span></div>
+      {savedAll.length > 0 && (
+        <div className="library-filters">
+          {(["all", "want_to_read", "reading", "paused", "finished"] as const).map((key) => (
+            <button key={key} className={filter === key ? "selected" : ""} onClick={() => setFilter(key)}>
+              {key === "all" ? `All (${savedAll.length})` : `${READING_STATUS_LABELS[key]} (${savedAll.filter((b) => getStatus(b.id) === key).length})`}
+            </button>
+          ))}
+        </div>
+      )}
+      {saved.length ? <div className="library-shelf">{saved.map((book) => <article className="library-book" key={book.id}><button className="library-cover-button" onClick={() => go(`/books/${book.id}`)}><BookCover book={book} /></button><div className="library-book-copy"><span className="eyebrow">{book.shelf}</span><h2>{book.title}</h2><p className="continue-author">{book.author}</p><p>{book.resonates}</p><div className="library-book-actions"><label className="status-select-wrap"><span className="sr-only">Reading status for {book.title}</span><select value={getStatus(book.id)} onChange={(e) => setStatus(book.id, e.target.value as ReadingStatus)}>{(Object.keys(READING_STATUS_LABELS) as ReadingStatus[]).map((k) => <option key={k} value={k}>{READING_STATUS_LABELS[k]}</option>)}</select></label><button className="text-link" onClick={() => go(`/books/${book.id}`)}>Get to know it <ArrowRight size={14} /></button><button className="text-link muted-action" onClick={() => go(`/audition/${book.id}`)}>Book Audition <ArrowRight size={13} /></button><button className="remove-saved" onClick={() => { update({ savedBookIds: state.savedBookIds.filter((id) => id !== book.id) }); toast("Removed from your shelves."); }}><Trash2 size={14} /> Remove</button></div></div></article>)}</div> : <div className="empty-shelf"><div className="empty-mark"><BookOpen size={27} /></div><span className="eyebrow">AN OPEN PAGE</span><h2>{savedAll.length ? "No books with this status yet." : "Your shelves are ready when you are."}</h2><p>{savedAll.length ? "Switch the filter above to see the rest of your library." : "Explore a few thoughtful possibilities, then save the ones you’d like to return to. Nothing needs to be decided today."}</p><button className="button-primary" onClick={() => savedAll.length ? setFilter("all") : go("/explore")}>{savedAll.length ? "Show all saved books" : "Explore a little"} <ArrowRight size={15} /></button></div>}
     </main>
   );
 }
