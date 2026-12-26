@@ -58,6 +58,7 @@ export type CatalogueBook = {
   difficultyLevel: ReadingExperience;
   toneTags: string[];
   source: "curated" | "google_books" | "openlibrary";
+  coverUrl?: string;
   previewUrl?: string;
   previewAuthorized?: boolean;
   openLibraryUrl?: string;
@@ -183,7 +184,8 @@ export const VERIFIED_FALLBACK_CATALOGUE: CatalogueBook[] = [
     id: "art-of-noticing",
     title: "The Art of Noticing",
     author: "Rob Walker",
-    isbn: "9780399581126",
+    isbn: "9780525521259",
+    coverUrl: "https://books.google.com/books/content?id=E61oDwAAQBAJ&printsec=frontcover&img=1&zoom=1&source=gbs_api",
     year: "2019",
     shelf: "For the ideas that keep you curious",
     description:

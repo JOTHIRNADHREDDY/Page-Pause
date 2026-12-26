@@ -23,6 +23,7 @@ type OpenLibraryDoc = {
   subject?: string[];
   number_of_pages_median?: number;
   has_fulltext?: boolean;
+  cover_i?: number;
 };
 
 type GoogleVolume = {
@@ -37,6 +38,10 @@ type GoogleVolume = {
     industryIdentifiers?: { type?: string; identifier?: string }[];
     previewLink?: string;
     infoLink?: string;
+    imageLinks?: {
+      thumbnail?: string;
+      smallThumbnail?: string;
+    };
   };
   accessInfo?: {
     viewability?: string;
@@ -132,6 +137,13 @@ async function fetchGoogleBooks(query: string, limit: number): Promise<{ books: 
       const desc = info?.description?.trim();
       const year = info?.publishedDate ? info.publishedDate.slice(0, 4) : "Unknown year";
 
+      const rawThumb = info?.imageLinks?.thumbnail ?? info?.imageLinks?.smallThumbnail;
+      const coverUrl = rawThumb
+        ? rawThumb.replace(/^http:\/\//i, "https://").replace(/&edge=curl/gi, "")
+        : isbn
+          ? `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-L.jpg?default=false`
+          : undefined;
+
       out.push({
         id: `gb-${(item.id ?? String(out.length)).replace(/[^a-zA-Z0-9_-]/g, "")}`,
         title,
@@ -156,6 +168,7 @@ async function fetchGoogleBooks(query: string, limit: number): Promise<{ books: 
         difficultyLevel: pages && pages > 420 ? "regular" : "casual",
         toneTags: ["accessible", "curious"],
         source: "google_books",
+        coverUrl,
         previewUrl: hasPreview ? info?.previewLink : info?.infoLink,
         previewAuthorized: hasPreview,
         googleBooksUrl: info?.infoLink ?? info?.previewLink,
@@ -172,7 +185,7 @@ async function fetchOpenLibrary(query: string, limit: number): Promise<{ books: 
     const params = new URLSearchParams({
       q: query,
       limit: String(limit * 3),
-      fields: "key,title,author_name,first_publish_year,isbn,subject,number_of_pages_median,has_fulltext",
+      fields: "key,title,author_name,first_publish_year,isbn,subject,number_of_pages_median,has_fulltext,cover_i",
     });
     const res = await fetch(`https://openlibrary.org/search.json?${params.toString()}`, {
       signal: AbortSignal.timeout(7000),
@@ -195,6 +208,12 @@ async function fetchOpenLibrary(query: string, limit: number): Promise<{ books: 
       const openLibraryUrl = doc.key
         ? `https://openlibrary.org${doc.key}`
         : `https://openlibrary.org/search?q=${encodeURIComponent(title)}`;
+
+      const coverUrl = doc.cover_i
+        ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg?default=false`
+        : isbn
+          ? `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-L.jpg?default=false`
+          : undefined;
 
       out.push({
         id: `ol-${workId}`,
@@ -220,6 +239,7 @@ async function fetchOpenLibrary(query: string, limit: number): Promise<{ books: 
         difficultyLevel: pages && pages > 420 ? "regular" : "casual",
         toneTags: ["curious", "accessible"],
         source: "openlibrary",
+        coverUrl,
         openLibraryUrl,
         previewUrl: openLibraryUrl,
         previewAuthorized: Boolean(doc.has_fulltext),
@@ -247,6 +267,7 @@ function deduplicateBooks(items: CatalogueBook[]): CatalogueBook[] {
         ...existing,
         isbn: existing.isbn || book.isbn,
         pages: existing.pages ?? book.pages,
+        coverUrl: existing.coverUrl ?? book.coverUrl,
         previewUrl: existing.previewAuthorized ? existing.previewUrl : (book.previewUrl ?? existing.previewUrl),
         previewAuthorized: Boolean(existing.previewAuthorized || book.previewAuthorized),
         openLibraryUrl: existing.openLibraryUrl ?? book.openLibraryUrl,

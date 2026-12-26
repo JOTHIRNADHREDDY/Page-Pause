@@ -85,6 +85,7 @@ export type Book = {
   question: string;
   palette: string;
   source?: "curated" | "openlibrary" | "google_books";
+  coverUrl?: string;
   openLibraryUrl?: string;
   googleBooksUrl?: string;
   previewUrl?: string;
@@ -202,7 +203,8 @@ export const books: Book[] = [
     id: "art-of-noticing",
     title: "The Art of Noticing",
     author: "Rob Walker",
-    isbn: "9780399581126",
+    isbn: "9780525521259",
+    coverUrl: "https://books.google.com/books/content?id=E61oDwAAQBAJ&printsec=frontcover&img=1&zoom=1&source=gbs_api",
     year: "2019",
     shelf: "For the ideas that keep you curious",
     description: "A playful invitation to pay closer attention to ordinary places, overlooked details, and the stories we tell ourselves.",
