@@ -384,7 +384,23 @@ export default function ResearchWorkbench({
                   <div>
                     <strong>{task.title}</strong>
                     <p>{task.whyItMatters}</p>
-                    <small>{task.sourceBook} · {task.timeframe} · {task.effort}</small>
+                    {task.trigger && <p className="task-trigger"><b>Trigger:</b> {task.trigger}</p>}
+                    <small>{task.sourceBook} · {task.timeframe}{task.estimatedMinutes ? ` · ~${task.estimatedMinutes} min` : ""} · {task.effort}</small>
+                    {task.done && (
+                      <input
+                        type="text"
+                        className="task-learned-input"
+                        value={task.learnedNote ?? ""}
+                        onChange={(e) =>
+                          update({
+                            actionTasks: tasks.map((t) =>
+                              t.id === task.id ? { ...t, learnedNote: e.target.value } : t,
+                            ),
+                          })
+                        }
+                        placeholder="What did trying this teach you?"
+                      />
+                    )}
                   </div>
                   <button
                     type="button"

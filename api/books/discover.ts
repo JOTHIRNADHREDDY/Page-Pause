@@ -413,6 +413,7 @@ export async function POST(request: Request): Promise<Response> {
     query?: string;
     interestTags?: string[];
     readingDNA?: Partial<ReadingDNA>;
+    excludeIds?: string[];
     limit?: number;
   };
   try {
@@ -422,17 +423,53 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const limit = Math.max(1, Math.min(8, Number(body.limit) || 4));
+  const excludeSet = new Set((body.excludeIds ?? []).map((id) => String(id).trim()).filter(Boolean));
   const dna = body.readingDNA ?? (body.interestTags?.length ? { interests: body.interestTags } : undefined);
   const searchQuery = await deriveSearchQuery(body.query, body.interestTags, dna);
+  const dailyMinutes = Math.max(5, Number(dna?.dailyReadingMinutes) || 15);
+  // Rough reading speed ~1.3 pages/min for accessible nonfiction
+  const pagesPerDay = Math.max(6, Math.round(dailyMinutes * 1.15));
 
-  const { books: ranked, sources } = await fetchCombinedRankedBooks(searchQuery, limit, dna);
-  const explained = await addGroundedExplanations(ranked, dna);
+  // Fetch a slightly wider pool so we can surface contrast candidates ("not prioritized")
+  const widerLimit = Math.min(8, limit + 3);
+  const { books: fullRanked, sources } = await fetchCombinedRankedBooks(searchQuery, widerLimit, dna);
+  const available = fullRanked.filter((b) => !excludeSet.has(b.id));
+  const selectedRaw = available.slice(0, limit);
+  const rejectedRaw = available.slice(limit, limit + 2);
+
+  const selectedWithRoles = selectedRaw.map((b, idx) => {
+    const estimatedPages = b.pages ?? 280;
+    const estimatedDays = Math.max(3, Math.ceil(estimatedPages / pagesPerDay));
+    const role: "primary" | "alternative" | "exploration" =
+      idx === 0 ? "primary" : idx === selectedRaw.length - 1 && selectedRaw.length >= 3 ? "exploration" : "alternative";
+    return {
+      ...b,
+      selectionRole: role,
+      estimatedDays,
+      pagesIsEstimate: !b.pages,
+    };
+  });
+
+  const explained = await addGroundedExplanations(selectedWithRoles, dna);
+
+  const notPrioritized = rejectedRaw.map((b) => ({
+    id: b.id,
+    title: b.title,
+    author: b.author,
+    source: b.source,
+    reason:
+      b.pages && b.pages > 380 && dailyMinutes <= 15
+        ? `Longer commitment (~${b.pages} pages) compared with your ${dailyMinutes} min/day pace (editorial ranking note).`
+        : `Plausible match on “${searchQuery}”, but ranked lower on style, pace, or topic overlap than the top picks.`,
+  }));
 
   return Response.json({
     ok: true,
     query: searchQuery,
+    excludedCount: excludeSet.size,
     sources,
     rankingWeights: RANKING_WEIGHTS,
     books: explained,
+    notPrioritized,
   });
 }

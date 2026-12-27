@@ -9,20 +9,45 @@ export const READING_STATUS_LABELS: Record<ReadingStatus, string> = {
   finished: "Finished",
 };
 
+export type DNAEvidenceItem = {
+  id: string;
+  category: "curiosity" | "motivation" | "style" | "barrier" | "emotion" | "aspiration";
+  value: string;
+  quote: string;
+  status: "confirmed" | "uncertain" | "rejected";
+  source: "discovery" | "audition" | "reflection" | "manual";
+  updatedAt: string;
+};
+
+export type DNARevision = {
+  version: number;
+  at: string;
+  source: "discovery" | "manual" | "audition" | "portrait";
+  summary: string;
+  added: string[];
+  changed: string[];
+  removed: string[];
+};
+
 export type ReadingDNA = {
   readingIdentity: string;
   note: string;
   interests: string[];
   motivations: string[];
+  emotions?: string[];
+  aspirations?: string[];
   preferredStyle: string;
   readingExperience: ReadingExperience;
   dailyReadingMinutes: number;
   preferredLanguage: string;
+  bookLanguage?: string;
   readingBarriers: string[];
   tonePreference: string;
   readingStyle: string;
   firstStep: string;
   searchQueries: string[];
+  evidence?: DNAEvidenceItem[];
+  revisions?: DNARevision[];
   version: number;
   updatedAt: string;
 };
@@ -42,6 +67,14 @@ export type RecallQuestion = {
   prompt: string;
   hint: string;
 };
+export type EvidenceCheck = {
+  correct: string[];
+  missing: string[];
+  nuance: string;
+  followUp: string;
+  groundedIn: string;
+};
+
 export type Reflection = {
   id: string;
   text: string;
@@ -52,6 +85,9 @@ export type Reflection = {
   recallModel?: string;
   reviewIntervalDays?: number;
   nextReviewAt?: string;
+  firstAttempt?: string;
+  evidenceCheck?: EvidenceCheck;
+  secondAttempt?: string;
 };
 export type ReadingSession = {
   id: string;
@@ -90,18 +126,50 @@ export type Book = {
   googleBooksUrl?: string;
   previewUrl?: string;
   previewAuthorized?: boolean;
+  pages?: number;
+  selectionRole?: "primary" | "alternative" | "exploration";
+  estimatedDays?: number;
+  pagesIsEstimate?: boolean;
   rankFactors?: RankedFactorBreakdown;
   matchReason?: string;
+};
+export type RejectedBookEntry = {
+  bookId: string;
+  title: string;
+  author: string;
+  reason: string;
+  at: string;
+};
+export type ReadingPlan = {
+  bookId: string;
+  totalPages: number;
+  pagesCompleted: number;
+  dailyPages: number;
+  missedDays: number;
+  originalDays: number;
+  mode: "extend" | "pace_up";
+  updatedAt: string;
 };
 export type ActionTask = {
   id: string;
   title: string;
   sourceBook: string;
   whyItMatters: string;
+  trigger?: string;
   timeframe: string;
+  estimatedMinutes?: number;
   effort: "tiny" | "small" | "focused";
   done: boolean;
+  learnedNote?: string;
   createdAt: string;
+};
+
+export type NotPrioritizedBook = {
+  id: string;
+  title: string;
+  author: string;
+  source?: string;
+  reason: string;
 };
 
 export type DemoState = {
@@ -116,6 +184,10 @@ export type DemoState = {
   portraitGeneratedByAI?: boolean;
   readingDNA?: ReadingDNA;
   discoveredBooks?: Book[];
+  notPrioritizedBooks?: NotPrioritizedBook[];
+  rejectedBookIds?: string[];
+  rejectedHistory?: RejectedBookEntry[];
+  readingPlan?: ReadingPlan;
   savedBookIds: string[];
   libraryStatus: Record<string, ReadingStatus>;
   currentBookId: string;

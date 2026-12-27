@@ -1,4 +1,10 @@
-import type { Book, ReadingDNA, ReadingExperience } from "./readcompass";
+import type {
+  Book,
+  EvidenceCheck,
+  NotPrioritizedBook,
+  ReadingDNA,
+  ReadingExperience,
+} from "./readcompass";
 
 export type SarvamLanguageOption = {
   label: string;
@@ -517,6 +523,32 @@ export async function generateRecallClient(payload: {
   return data;
 }
 
+export async function evidenceCheckRecallClient(payload: {
+  firstAttempt: string;
+  reflectionText?: string;
+  bookTitle?: string;
+  bookAuthor?: string;
+  bookDescription?: string;
+}): Promise<EvidenceCheck & { ok: true; model: string; durationMs: number }> {
+  const res = await fetch("/api/sarvam/recall", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "evidence_check", ...payload }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | (EvidenceCheck & { ok: true; model: string; durationMs: number })
+    | { ok?: false; error?: string }
+    | null;
+  if (!res.ok || !data || !("ok" in data) || !data.ok) {
+    throw new Error(
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Evidence check failed (HTTP ${res.status}).`,
+    );
+  }
+  return data;
+}
+
 export type DiscoveryTurnResponse = {
   ok: true;
   fallback?: boolean;
@@ -528,11 +560,19 @@ export type DiscoveryTurnResponse = {
   extractedPreferences: {
     interests: string[];
     motivations: string[];
+    emotions?: string[];
+    aspirations?: string[];
     preferredStyle: string;
     readingExperience: ReadingExperience | null;
     dailyReadingMinutes: number | null;
     readingBarriers: string[];
     tonePreference: string;
+    evidenceItems?: {
+      category: "curiosity" | "motivation" | "style" | "barrier" | "emotion" | "aspiration";
+      value: string;
+      quote: string;
+      status: "confirmed" | "uncertain";
+    }[];
   };
   missingDimensions: string[];
   readyForPortrait: boolean;
@@ -624,15 +664,29 @@ export async function discoverBooksLiveClient(payload: {
   query?: string;
   interestTags?: string[];
   readingDNA?: Partial<ReadingDNA>;
+  excludeIds?: string[];
   limit?: number;
-}): Promise<{ query: string; books: Book[]; sources?: DiscoverBooksSources }> {
+}): Promise<{
+  query: string;
+  books: Book[];
+  sources?: DiscoverBooksSources;
+  notPrioritized?: NotPrioritizedBook[];
+  excludedCount?: number;
+}> {
   const res = await fetch("/api/books/discover", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   const data = (await res.json().catch(() => null)) as
-    | { ok: true; query: string; books: Book[]; sources?: DiscoverBooksSources }
+    | {
+        ok: true;
+        query: string;
+        books: Book[];
+        sources?: DiscoverBooksSources;
+        notPrioritized?: NotPrioritizedBook[];
+        excludedCount?: number;
+      }
     | { ok?: false; error?: string }
     | null;
   if (!res.ok || !data || !("ok" in data) || !data.ok) {
@@ -642,7 +696,13 @@ export async function discoverBooksLiveClient(payload: {
         : `Live book search failed (HTTP ${res.status}).`,
     );
   }
-  return { query: data.query, books: data.books, sources: data.sources };
+  return {
+    query: data.query,
+    books: data.books,
+    sources: data.sources,
+    notPrioritized: data.notPrioritized,
+    excludedCount: data.excludedCount,
+  };
 }
 
 export type DeepResearchBook = Book & {
@@ -730,7 +790,9 @@ export type GeneratedActionsResponse = {
     title: string;
     sourceBook: string;
     whyItMatters: string;
+    trigger?: string;
     timeframe: string;
+    estimatedMinutes?: number;
     effort: "tiny" | "small" | "focused";
   }[];
   model: string;

@@ -65,6 +65,9 @@ export type CatalogueBook = {
   googleBooksUrl?: string;
   rankFactors?: RankedFactorBreakdown;
   matchReason?: string;
+  selectionRole?: "primary" | "alternative" | "exploration";
+  estimatedDays?: number;
+  pagesIsEstimate?: boolean;
 };
 
 export const VERIFIED_FALLBACK_CATALOGUE: CatalogueBook[] = [

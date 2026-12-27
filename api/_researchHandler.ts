@@ -329,7 +329,9 @@ export async function handleKnowledgeToAction(request: Request): Promise<Respons
         title: string;
         sourceBook: string;
         whyItMatters: string;
+        trigger?: string;
         timeframe: string;
+        estimatedMinutes?: number;
         effort: "tiny" | "small" | "focused";
       }[];
     }>(
@@ -338,7 +340,7 @@ export async function handleKnowledgeToAction(request: Request): Promise<Respons
         "Never be preachy or overwhelming. Tasks should take 5–30 minutes and connect directly to the reader's own notes.",
         "Return ONLY valid JSON:",
         '- "summary": 1 warm sentence connecting their notes to action',
-        '- "tasks": 3-4 concrete items with { "title", "sourceBook", "whyItMatters", "timeframe" (e.g. "Today · 10 min", "This week"), "effort": "tiny" | "small" | "focused" }',
+        '- "tasks": 1-3 concrete items with { "title", "sourceBook", "whyItMatters", "trigger" (specific cue like "Before your next project session"), "timeframe" (e.g. "Today · 5 min"), "estimatedMinutes": integer 5-30, "effort": "tiny" | "small" | "focused" }',
       ].join("\n"),
       { reflections, goals: body.goals ?? [] },
       1100,
@@ -348,7 +350,9 @@ export async function handleKnowledgeToAction(request: Request): Promise<Respons
       title: String(t.title ?? "").trim().slice(0, 120),
       sourceBook: String(t.sourceBook ?? "Your reflections").trim().slice(0, 80),
       whyItMatters: String(t.whyItMatters ?? "").trim().slice(0, 200),
+      trigger: String(t.trigger ?? "During your next quiet pause").trim().slice(0, 100),
       timeframe: String(t.timeframe ?? "This week").trim().slice(0, 40),
+      estimatedMinutes: Math.max(5, Math.min(60, Math.round(Number(t.estimatedMinutes) || 10))),
       effort: t.effort === "tiny" || t.effort === "focused" ? t.effort : "small",
     })).filter((t) => t.title);
 

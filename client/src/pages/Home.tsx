@@ -36,9 +36,11 @@ import {
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
+import AdaptivePlanPanel from "@/components/readcompass/AdaptivePlanPanel";
 import BookCover from "@/components/readcompass/BookCover";
 import BookTranslateBar from "@/components/readcompass/BookTranslateBar";
 import CloudSyncCard from "@/components/readcompass/CloudSyncCard";
+import { EvidencePanel, RevisionHistoryPanel } from "@/components/readcompass/DiscoveryEvidencePanel";
 import ResearchWorkbench from "@/components/readcompass/ResearchWorkbench";
 import SarvamVoicePanel from "@/components/readcompass/SarvamVoicePanel";
 import TalkToPause from "@/components/readcompass/TalkToPause";
@@ -57,6 +59,7 @@ import {
   createAudioFromBase64,
   createCustomVoiceClient,
   discoverBooksLiveClient,
+  evidenceCheckRecallClient,
   generatePortraitClient,
   generateRecallClient,
   languageCodeToLabel,
@@ -84,6 +87,8 @@ import {
   saveDemoState,
   type AuditionFeedbackEntry,
   type Book,
+  type DNAEvidenceItem,
+  type DNARevision,
   type DemoState,
   type ReadingDNA,
   type ReadingExperience,
@@ -361,6 +366,20 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
       );
 
       const baseDNA = getActiveReadingDNA(state);
+      const prevEvidence = baseDNA.evidence ?? [];
+      const seenEv = new Set(prevEvidence.map((e) => `${e.category}:${e.value.toLowerCase()}`));
+      const newEvidence: DNAEvidenceItem[] = (res.extractedPreferences.evidenceItems ?? [])
+        .filter((e) => !seenEv.has(`${e.category}:${e.value.toLowerCase()}`))
+        .map((e) => ({
+          id: crypto.randomUUID(),
+          category: e.category,
+          value: e.value,
+          quote: e.quote || trimmed.slice(0, 120),
+          status: e.status,
+          source: "discovery" as const,
+          updatedAt: new Date().toISOString(),
+        }));
+
       const nextDNA: ReadingDNA = {
         ...baseDNA,
         interests: res.extractedPreferences.interests.length
@@ -369,6 +388,12 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
         motivations: res.extractedPreferences.motivations.length
           ? res.extractedPreferences.motivations
           : baseDNA.motivations,
+        emotions: res.extractedPreferences.emotions?.length
+          ? res.extractedPreferences.emotions
+          : baseDNA.emotions,
+        aspirations: res.extractedPreferences.aspirations?.length
+          ? res.extractedPreferences.aspirations
+          : baseDNA.aspirations,
         preferredStyle: res.extractedPreferences.preferredStyle || baseDNA.preferredStyle,
         readingExperience: res.extractedPreferences.readingExperience ?? baseDNA.readingExperience,
         dailyReadingMinutes: res.extractedPreferences.dailyReadingMinutes ?? baseDNA.dailyReadingMinutes,
@@ -377,6 +402,8 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
           : baseDNA.readingBarriers,
         tonePreference: res.extractedPreferences.tonePreference || baseDNA.tonePreference,
         preferredLanguage: res.languageCode || baseDNA.preferredLanguage,
+        bookLanguage: baseDNA.bookLanguage || "en-IN",
+        evidence: [...prevEvidence, ...newEvidence].slice(-18),
         updatedAt: new Date().toISOString(),
       };
 
@@ -482,7 +509,8 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
             </div>
             <div className="answer-controls">
               <div className="left-controls">
-                <label className="language-select"><span className="sr-only">Conversation language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label>
+                <label className="language-select"><span className="sr-only">Conversation language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label} (talk)</option>)}</select></label>
+                <label className="language-select"><span className="sr-only">Preferred book language</span><select value={getActiveReadingDNA(state).bookLanguage ?? "en-IN"} onChange={(e) => { const base = getActiveReadingDNA(state); update({ readingDNA: { ...base, bookLanguage: e.target.value, updatedAt: new Date().toISOString() } }); }}>{SARVAM_LANGUAGES.filter((l) => l.code !== "unknown").map((lang) => <option key={lang.code} value={lang.code}>{lang.label} (books)</option>)}</select></label>
               </div>
               <div className="right-controls">
                 <button type="button" className="skip-button" onClick={skip} disabled={loading}>Skip for now</button>
@@ -535,8 +563,19 @@ function Discovery({ state, update, go }: { state: DemoState; update: (partial: 
               {extracted.preferredStyle && <p><b>Style:</b> {extracted.preferredStyle}</p>}
               {extracted.dailyReadingMinutes && <p><b>Pace:</b> ~{extracted.dailyReadingMinutes} min/day</p>}
               {extracted.readingBarriers && extracted.readingBarriers.length > 0 && <p><b>Avoid:</b> {extracted.readingBarriers.join(", ")}</p>}
+              {extracted.emotions && extracted.emotions.length > 0 && <p><b>Mood:</b> {extracted.emotions.join(", ")}</p>}
             </div>
           ) : null}
+          <EvidencePanel
+            compact
+            title="Live extracted evidence"
+            items={getActiveReadingDNA(state).evidence ?? []}
+            onSetStatus={(id, status) => {
+              const base = getActiveReadingDNA(state);
+              const nextEv = (base.evidence ?? []).map((item) => item.id === id ? { ...item, status, updatedAt: new Date().toISOString() } : item);
+              update({ readingDNA: { ...base, evidence: nextEv, updatedAt: new Date().toISOString() } });
+            }}
+          />
           {state.answers.length > 0 && <div className="previous-answers"><span className="suggestion-heading">Your thoughts so far</span>{state.answers.map((item, index) => <div className="previous-answer" key={`${index}-${item.question}`}><span>{item.question}</span><p>{item.answer}</p><button onClick={() => setEditing(index)} aria-label={`Edit answer ${index + 1}`}><Pencil size={12} /> Edit</button></div>)}</div>}
           <div className="privacy-note"><span className="privacy-mark"><Check size={13} /></span><span>Your answers and Reading DNA stay in this browser and can be edited or cleared any time.</span></div>
         </aside>
@@ -655,17 +694,36 @@ function Portrait({ state, update, go }: { state: DemoState; update: (partial: P
   };
 
   const saveDNAEdit = () => {
+    const nextInterests = state.interestTags.length ? state.interestTags : activeDNA.interests;
+    const nextMotivations = motivationsDraft.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 4);
+    const nextBarriers = barriersDraft.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 4);
+    const added = nextInterests.filter((t) => !activeDNA.interests.includes(t));
+    const removed = activeDNA.interests.filter((t) => !nextInterests.includes(t));
+    const changed: string[] = [];
+    if ((styleDraft.trim() || activeDNA.preferredStyle) !== activeDNA.preferredStyle) changed.push(`style → ${styleDraft.trim()}`);
+    if (expDraft !== activeDNA.readingExperience) changed.push(`experience → ${expDraft}`);
+    if (Math.max(5, Math.min(120, Number(minutesDraft) || 10)) !== activeDNA.dailyReadingMinutes) changed.push(`pace → ${minutesDraft}m/day`);
+    const revision: DNARevision = {
+      version: activeDNA.version + 1,
+      at: new Date().toISOString(),
+      source: "manual",
+      summary: "Edited your Reading DNA preferences directly.",
+      added,
+      changed,
+      removed,
+    };
     const nextDNA: ReadingDNA = {
       ...activeDNA,
       readingIdentity: identityDraft.trim() || activeDNA.readingIdentity,
       note: note.trim() || createInitialState().portraitNote,
-      interests: state.interestTags.length ? state.interestTags : activeDNA.interests,
+      interests: nextInterests,
       preferredStyle: styleDraft.trim() || activeDNA.preferredStyle,
       readingExperience: expDraft,
       dailyReadingMinutes: Math.max(5, Math.min(120, Number(minutesDraft) || 10)),
-      motivations: motivationsDraft.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 4),
-      readingBarriers: barriersDraft.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 4),
+      motivations: nextMotivations,
+      readingBarriers: nextBarriers,
       preferredLanguage: langDraft,
+      revisions: [revision, ...(activeDNA.revisions ?? [])].slice(0, 12),
       version: activeDNA.version + 1,
       updatedAt: new Date().toISOString(),
     };
@@ -702,6 +760,14 @@ function Portrait({ state, update, go }: { state: DemoState; update: (partial: P
           <div className="portrait-observations"><div><span>HOW YOU MIGHT LIKE TO READ</span><p>{activeDNA.readingStyle}</p></div><div><span>A GENTLE FIRST STEP</span><p>{activeDNA.firstStep}</p></div></div>
         </div>
       </div>
+      <EvidencePanel
+        items={activeDNA.evidence ?? []}
+        onSetStatus={(id, status) => {
+          const nextEv = (activeDNA.evidence ?? []).map((item) => item.id === id ? { ...item, status, updatedAt: new Date().toISOString() } : item);
+          update({ readingDNA: { ...activeDNA, evidence: nextEv, updatedAt: new Date().toISOString() } });
+        }}
+      />
+      <RevisionHistoryPanel revisions={activeDNA.revisions ?? []} />
       <div className="portrait-bottom"><p>Reading DNA is an editable preference sketch, not a psychological test. Keep what feels true; change what doesn’t.</p><div className="portrait-bottom-actions"><button className="button-dark-outline" onClick={() => { update({ answers: [], profileComplete: false, portraitGeneratedByAI: false }); go("/discover"); }}>Retake discovery</button><button className="button-primary" onClick={() => go("/explore")}>See what might meet you here <ArrowRight size={16} /></button></div></div>
       {editing && <div className="modal-backdrop" role="presentation" onClick={() => setEditing(false)}><section className="profile-modal" role="dialog" aria-modal="true" aria-labelledby="edit-portrait-title" onClick={(e) => e.stopPropagation()}><button className="modal-close" onClick={() => setEditing(false)} aria-label="Close"><X size={18} /></button><span className="eyebrow">EDIT READING DNA · V{activeDNA.version}</span><h2 id="edit-portrait-title">Keep what feels like you.</h2><p className="modal-copy">Every preference here directly shapes book search, ranking, and explanations.</p><label className="field-label" htmlFor="dna-identity">Reading identity</label><input id="dna-identity" className="modal-input" type="text" value={identityDraft} onChange={(e) => setIdentityDraft(e.target.value)} maxLength={64} /><div className="interest-options">{INTEREST_OPTIONS.map((tag) => <button key={tag} className={state.interestTags.includes(tag) ? "selected" : ""} onClick={() => toggleInterest(tag)}><span>{state.interestTags.includes(tag) ? <Check size={12} /> : <Plus size={12} />}</span>{tag}</button>)}</div><div className="dna-form-grid"><label className="field-label">Preferred style<input className="modal-input" type="text" value={styleDraft} onChange={(e) => setStyleDraft(e.target.value)} placeholder="e.g. practical storytelling" /></label><label className="field-label">Experience<select className="modal-input" value={expDraft} onChange={(e) => setExpDraft(e.target.value as ReadingExperience)}><option value="beginner">Beginner</option><option value="casual">Casual</option><option value="regular">Regular</option><option value="experienced">Experienced</option></select></label><label className="field-label">Daily minutes<input className="modal-input" type="number" min={5} max={120} value={minutesDraft} onChange={(e) => setMinutesDraft(Number(e.target.value))} /></label><label className="field-label">Language<select className="modal-input" value={langDraft} onChange={(e) => setLangDraft(e.target.value)}>{SARVAM_LANGUAGES.filter((l) => l.code !== "unknown").map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}</select></label></div><label className="field-label">Motivations <span>comma-separated</span><input className="modal-input" type="text" value={motivationsDraft} onChange={(e) => setMotivationsDraft(e.target.value)} placeholder="e.g. build meaningful products, slow down" /></label><label className="field-label">Reading barriers <span>comma-separated</span><input className="modal-input" type="text" value={barriersDraft} onChange={(e) => setBarriersDraft(e.target.value)} placeholder="e.g. dense academic prose" /></label><label className="field-label" htmlFor="portrait-note">A note to yourself</label><textarea id="portrait-note" className="modal-textarea" value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={320} /><div className="modal-actions"><button className="text-link" onClick={() => setEditing(false)}>Cancel</button><button className="button-primary" onClick={saveDNAEdit}>Save Reading DNA <Check size={15} /></button></div></section></div>}
     </main>
@@ -730,10 +796,14 @@ function Explore({ state, update, go }: ExploreProps) {
         query: searchQuery.trim() || undefined,
         interestTags: state.interestTags,
         readingDNA: activeDNA,
+        excludeIds: state.rejectedBookIds ?? [],
         limit: 4,
       });
       if (res.books.length) {
-        update({ discoveredBooks: res.books });
+        update({
+          discoveredBooks: res.books,
+          notPrioritizedBooks: res.notPrioritized ?? [],
+        });
         setLiveLabel(res.query);
         setLiveSources(res.sources ?? null);
         toast.success(`Ranked ${res.books.length} books for “${res.query}”.`);
@@ -744,6 +814,38 @@ function Explore({ state, update, go }: ExploreProps) {
       toast.error(err instanceof Error ? err.message : "Live search unavailable right now.");
     } finally {
       setSearchingLive(false);
+    }
+  };
+  const rejectBook = async (book: Book) => {
+    const reason = window.prompt(
+      `Why isn't “${book.title}” right for you? (e.g. too long, too dense, wrong style, already familiar)`,
+      "Too theoretical or not the style I want",
+    );
+    if (!reason || !reason.trim()) return;
+    const nextRejectedIds = Array.from(new Set([...(state.rejectedBookIds ?? []), book.id]));
+    const nextHistory = [
+      { bookId: book.id, title: book.title, author: book.author, reason: reason.trim(), at: new Date().toISOString() },
+      ...(state.rejectedHistory ?? []),
+    ].slice(0, 12);
+    const activeDNA = getActiveReadingDNA(state);
+    update({ rejectedBookIds: nextRejectedIds, rejectedHistory: nextHistory });
+    toast.success(`Got it — won't repeat “${book.title}”. Re-ranking alternatives…`);
+    try {
+      const res = await discoverBooksLiveClient({
+        query: searchQuery.trim() || liveLabel || undefined,
+        interestTags: state.interestTags,
+        readingDNA: activeDNA,
+        excludeIds: nextRejectedIds,
+        limit: 4,
+      });
+      update({
+        discoveredBooks: res.books,
+        notPrioritizedBooks: res.notPrioritized ?? [],
+        rejectedBookIds: nextRejectedIds,
+        rejectedHistory: nextHistory,
+      });
+    } catch {
+      // Keep local exclusion even if network fails
     }
   };
   const toggleCompare = (id: string) => setCompareIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length >= 3 ? (toast.info("Compare up to three books at a time."), current) : [...current, id]);
@@ -790,9 +892,29 @@ function Explore({ state, update, go }: ExploreProps) {
           </div>
           <div className="book-row">
             {state.discoveredBooks.map((book) => (
-              <BookCard key={book.id} book={book} saved={saved(book.id)} compared={compareIds.includes(book.id)} onOpen={() => go(`/books/${book.id}`)} onSave={() => toggleSave(book.id)} onCompare={() => toggleCompare(book.id)} />
+              <BookCard key={book.id} book={book} saved={saved(book.id)} compared={compareIds.includes(book.id)} onOpen={() => go(`/books/${book.id}`)} onSave={() => toggleSave(book.id)} onCompare={() => toggleCompare(book.id)} onDisagree={() => void rejectBook(book)} />
             ))}
           </div>
+          {state.notPrioritizedBooks && state.notPrioritizedBooks.length > 0 && (
+            <div className="not-prioritized-box">
+              <span className="eyebrow">WHY THESE WEREN’T PRIORITIZED</span>
+              <div className="not-prioritized-list">
+                {state.notPrioritizedBooks.map((item) => (
+                  <div key={item.id}>
+                    <strong>{item.title}</strong> <span>by {item.author}</span>
+                    <p>{item.reason}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {state.rejectedHistory && state.rejectedHistory.length > 0 && (
+            <div className="rejected-history-box">
+              <span className="eyebrow">YOUR DISAGREEMENTS ({state.rejectedHistory.length})</span>
+              <p>Excluded from re-ranking: {state.rejectedHistory.slice(0, 3).map((r) => `${r.title} (“${r.reason}”)`).join(" · ")}</p>
+              <button type="button" className="text-link" onClick={() => { update({ rejectedBookIds: [], rejectedHistory: [] }); toast("Restored dismissed titles."); }}>Restore dismissed books</button>
+            </div>
+          )}
         </section>
       )}
       {loading ? <div className="loading-shelf"><span className="button-wait" /> Gathering a few possibilities…</div> : <>
@@ -806,11 +928,41 @@ function Explore({ state, update, go }: ExploreProps) {
   );
 }
 
-function BookCard({ book, saved, compared, onOpen, onSave, onCompare }: { book: Book; saved: boolean; compared: boolean; onOpen: () => void; onSave: () => void; onCompare: () => void }) {
+function BookCard({ book, saved, compared, onOpen, onSave, onCompare, onDisagree }: { book: Book; saved: boolean; compared: boolean; onOpen: () => void; onSave: () => void; onCompare: () => void; onDisagree?: () => void }) {
+  const [showWhy, setShowWhy] = useState(false);
+  const roleLabel =
+    book.selectionRole === "primary"
+      ? "Primary pick"
+      : book.selectionRole === "exploration"
+        ? "Outside your usual"
+        : book.selectionRole === "alternative"
+          ? "Alternative"
+          : null;
   return (
     <article className="book-card">
       <button className="book-cover-button" onClick={onOpen} aria-label={`View details for ${book.title}`}><BookCover book={book} /></button>
-      <div className="book-card-copy"><span className="book-card-author">{book.author}</span><button className="book-title-button" onClick={onOpen}>{book.title}</button><p>{book.resonates}</p><div className="book-card-meta"><span>{book.form.split(" · ")[0]}</span><span>{book.complexity.split(";")[0]}</span></div><div className="book-card-actions"><button className="text-link" onClick={onOpen}>Meet this book <ArrowRight size={13} /></button><button className={`save-icon ${saved ? "saved" : ""}`} onClick={onSave} aria-label={saved ? `Remove ${book.title} from library` : `Save ${book.title} to library`}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}</button></div><button className={`compare-toggle ${compared ? "selected" : ""}`} onClick={onCompare}>{compared ? <Check size={12} /> : <Plus size={12} />} {compared ? "Selected to compare" : "Compare"}</button></div>
+      <div className="book-card-copy">
+        {roleLabel && <span className={`role-badge role-${book.selectionRole}`}>{roleLabel}{book.estimatedDays ? ` · ~${book.estimatedDays}d` : ""}</span>}
+        <span className="book-card-author">{book.author}</span>
+        <button className="book-title-button" onClick={onOpen}>{book.title}</button>
+        <p>{book.resonates}</p>
+        <div className="book-card-meta"><span>{book.form.split(" · ")[0]}</span><span>{book.complexity.split(";")[0]}</span></div>
+        <div className="book-card-actions"><button className="text-link" onClick={onOpen}>Meet this book <ArrowRight size={13} /></button><button className={`save-icon ${saved ? "saved" : ""}`} onClick={onSave} aria-label={saved ? `Remove ${book.title} from library` : `Save ${book.title} to library`}>{saved ? <BookMarked size={16} /> : <Bookmark size={16} />}</button></div>
+        <div className="book-card-extra-actions">
+          <button className={`compare-toggle ${compared ? "selected" : ""}`} onClick={onCompare}>{compared ? <Check size={12} /> : <Plus size={12} />} {compared ? "Comparing" : "Compare"}</button>
+          <button type="button" className="why-toggle" onClick={() => setShowWhy((v) => !v)}>{showWhy ? "Hide why" : "Why this?"}</button>
+          {onDisagree && <button type="button" className="disagree-toggle" onClick={onDisagree}>Not for me</button>}
+        </div>
+        {showWhy && (
+          <div className="why-drawer">
+            <p><b>Source:</b> {book.source === "google_books" ? "Google Books" : book.source === "openlibrary" ? "Open Library" : "Verified catalogue"}{book.pagesIsEstimate ? " (length estimated)" : ""}</p>
+            <p><b>Caveat:</b> {book.caveat}</p>
+            {book.rankFactors && (
+              <p><b>Criteria:</b> Interests {book.rankFactors.interests}% · Style {book.rankFactors.style}% · Pace {book.rankFactors.time}% · Difficulty {book.rankFactors.difficulty}%</p>
+            )}
+          </div>
+        )}
+      </div>
     </article>
   );
 }
@@ -941,6 +1093,15 @@ function Audition({ book, state, update, go }: { book: Book; state: DemoState; u
         <img src={AUDITION_IMAGE} alt="A book and tea on a sunlit reading table" className="audition-photo" onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = AUDITION_FALLBACK; }} />
         <div className="audition-text"><span className="eyebrow">AN ORIGINAL ORIENTATION — NOT EXCERPTED TEXT</span><h2>{book.title}</h2><p className="audition-byline">A few thoughts on the kind of reading experience this book offers</p><div className="reader-rule" /><p>{book.description}</p><p>{book.experience}</p><BookTranslateBar title={book.title} text={`${book.description} ${book.experience}`} /><p className="reader-note">This app never fabricates book excerpts. Use the authorized preview link when available.</p><div className="reader-footer"><span>Take your time</span><span>01 / 01 · orientation</span></div></div>
       </div>
+      <section className="audition-rubric">
+        <span className="eyebrow">EVIDENCE-BASED AUDITION RUBRIC</span>
+        <div className="rubric-grid">
+          <div><b>Length &amp; commitment</b><span>{book.pages ? `${book.pages} pages (verified)` : "Edition-specific length (~280 est.)"} · ~{book.estimatedDays ?? Math.max(4, Math.ceil((book.pages ?? 280) / Math.max(6, Math.round((getActiveReadingDNA(state).dailyReadingMinutes || 15) * 1.15))))} days at {getActiveReadingDNA(state).dailyReadingMinutes} min/day</span></div>
+          <div><b>Difficulty &amp; tone</b><span>{book.complexity.split(";")[0]} (labelled estimate)</span></div>
+          <div><b>Topic &amp; style</b><span>{book.form} · Caveat: {book.caveat}</span></div>
+          <div><b>Preview &amp; language</b><span>{book.previewAuthorized ? "Authorized preview link available" : "Edition metadata link only"} · No fabricated excerpt</span></div>
+        </div>
+      </section>
       <section className="reaction-section">
         <div className="reaction-heading"><div><span className="eyebrow">WHEN YOU’RE READY</span><h2>How did that experience feel?</h2><p>There’s no wrong reaction—even “not today” refines your Reading DNA.</p></div></div>
         <div className="reaction-options">{auditionReactions.map((option) => <button key={option} className={reaction === option ? "selected" : ""} onClick={() => choose(option)}>{reaction === option && <Check size={13} />}{option}</button>)}</div>
@@ -1038,6 +1199,9 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
   const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [editingEntryText, setEditingEntryText] = useState("");
+  const [attemptDrafts, setAttemptDrafts] = useState<Record<string, string>>({});
+  const [secondDrafts, setSecondDrafts] = useState<Record<string, string>>({});
+  const [checkingId, setCheckingId] = useState<string | null>(null);
   const allBooks = [...books, ...(state.discoveredBooks ?? [])];
   useEffect(() => {
     try {
@@ -1119,6 +1283,59 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
     try { window.localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     toast.success("A thought worth keeping, saved here.");
   };
+  const runEvidenceCheck = async (entryId: string) => {
+    const entry = state.reflections.find((i) => i.id === entryId);
+    const firstAttempt = (attemptDrafts[entryId] ?? entry?.firstAttempt ?? "").trim();
+    if (!entry || !firstAttempt) {
+      toast.info("Explain one idea in your own words first before checking.");
+      return;
+    }
+    setCheckingId(entryId);
+    try {
+      const linked = entry.bookId ? bookById(entry.bookId, allBooks) : undefined;
+      const check = await evidenceCheckRecallClient({
+        firstAttempt,
+        reflectionText: entry.text,
+        bookTitle: linked?.title,
+        bookAuthor: linked?.author,
+        bookDescription: linked?.description,
+      });
+      update({
+        reflections: state.reflections.map((item) =>
+          item.id === entryId
+            ? {
+                ...item,
+                firstAttempt,
+                evidenceCheck: {
+                  correct: check.correct,
+                  missing: check.missing,
+                  nuance: check.nuance,
+                  followUp: check.followUp,
+                  groundedIn: check.groundedIn,
+                },
+                reviewIntervalDays: item.reviewIntervalDays ?? 1,
+                nextReviewAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+              }
+            : item,
+        ),
+      });
+      toast.success("Evidence check complete — try refining your explanation below.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Evidence check unavailable.");
+    } finally {
+      setCheckingId(null);
+    }
+  };
+  const saveSecondAttempt = (entryId: string) => {
+    const second = (secondDrafts[entryId] ?? "").trim();
+    if (!second) return;
+    update({
+      reflections: state.reflections.map((item) =>
+        item.id === entryId ? { ...item, secondAttempt: second } : item,
+      ),
+    });
+    toast.success("Saved before-and-after understanding comparison.");
+  };
   const saveEditedReflection = (entryId: string) => {
     const trimmed = editingEntryText.trim();
     if (!trimmed) return;
@@ -1130,7 +1347,7 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
     toast.success("Reflection updated.");
   };
   return (
-    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>Write, speak, or import a note—then pause with a quiet reflection and active recall.</p></div><div className="reflection-header-links"><button className="sarvam-mini-button" onClick={() => go("/companion/reflect")}><Mic size={13} /> Voice discussion</button><button className="sarvam-mini-button" onClick={() => go("/research/actions")}><Sparkles size={13} /> Turn into tasks</button></div></div>{dueReflections.length > 0 && <section className="recall-due-banner"><div><span className="eyebrow">DUE TO REVISIT · {dueReflections.length}</span><h3>{dueReflections[0].recallQuestions?.[0]?.prompt}</h3><p>{dueReflections[0].realLifePrompt}</p></div><div className="recall-due-actions"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(dueReflections[0].id, false)}>Revisit tomorrow</button><button type="button" className="button-primary reflection-save-btn" onClick={() => markReviewed(dueReflections[0].id, true)}>Remembered <Check size={13} /></button></div></section>}<div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span><div className="reflection-prompt-chips">{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div></div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Private on this device</span><div className="editor-topline-controls"><label className="language-select"><span className="sr-only">Link reflection to book</span><select value={selectedBook} onChange={(e) => setSelectedBook(e.target.value)}><option value="">No specific book</option>{allBooks.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}</select></label><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label></div></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><div className="reflection-char-row"><span>Draft auto-saved locally</span><span>{draft.length}/1600</span></div><SarvamVoicePanel mode="reflection" language={language} textDraft={draft} useDictate dictateReference={summarizeCatalog(allBooks)} onTranscript={(transcript, code) => { setDraft((current) => current ? `${current}\n${transcript}` : transcript); if (code && code !== "unknown") { const label = languageCodeToLabel(code); if (SARVAM_LANGUAGES.some((item) => item.label === label)) setLanguage(label); } }} context={{ interestTags: state.interestTags, answers: state.answers, bookTitle: selectedBook ? bookById(selectedBook, allBooks).title : undefined, bookAuthor: selectedBook ? bookById(selectedBook, allBooks).author : undefined, catalogSummary: summarizeCatalog(allBooks) }} voiceLabel="Dictate" askLabel="Pause with AI" leadingAction={<label className="sarvam-upload-button" aria-disabled={Boolean(docStatus)}><FileUp size={14} /> {docStatus || "Import note"}<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden disabled={Boolean(docStatus)} onChange={(e) => { void handleDocumentImport(e.target.files?.[0]); e.target.value = ""; }} /></label>} trailingAction={<button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim()} onClick={addReflection}>Keep note <ArrowRight size={14} /></button>} /></div><div className="reflection-honesty"><span className="sarvam-dot" /><p>Powered by Sarvam AI — Dictate, Document AI, Mayura, Sarvam 105B, Token Factory (GLM / Gemma / Qwen) &amp; Bulbul.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Your reflections</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><label className="recall-model-select"><span>Recall model:</span><select aria-label="Token Factory model for recall quiz" value={recallModel} onChange={(e) => setRecallModel(e.target.value)}>{TOKEN_FACTORY_MODEL_OPTIONS.map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}</select></label></div>{state.reflections.length ? <div className="reflection-list">{state.reflections.map((entry) => <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId, allBooks).title : "Your own thought"}</span></div><div className="reflection-entry-body">{editingEntryId === entry.id ? <div className="reflection-edit-box"><textarea className="reflection-input" rows={3} maxLength={1600} value={editingEntryText} onChange={(e) => setEditingEntryText(e.target.value)} /><div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => setEditingEntryId(null)}>Cancel</button><button type="button" className="button-primary reflection-save-btn" onClick={() => saveEditedReflection(entry.id)}>Save edit</button></div></div> : <p>{entry.text}</p>}<div className="reflection-entry-actions"><button type="button" className="sarvam-mini-button" disabled={generatingId === entry.id} onClick={() => void generateRecallForEntry(entry.id)}><Sparkles size={12} /> {generatingId === entry.id ? "Creating…" : entry.recallQuestions?.length ? "Refresh recall quiz" : "Create recall quiz"}</button>{entry.nextReviewAt && <span className="recall-schedule-pill">Next review: {new Date(entry.nextReviewAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ({entry.reviewIntervalDays ?? 1}d)</span>}</div>{entry.recallQuestions && entry.recallQuestions.length > 0 && <div className="recall-box"><span className="eyebrow">ACTIVE RECALL · {entry.recallModel || "TOKEN FACTORY"}</span>{entry.recallQuestions.map((q, idx) => { const hintKey = `${entry.id}-${idx}`; return <div key={hintKey} className="recall-item"><p><strong>Q{idx + 1}.</strong> {q.prompt}</p><button type="button" className="text-link recall-hint-btn" onClick={() => setRevealedHints((prev) => ({ ...prev, [hintKey]: !prev[hintKey] }))}>{revealedHints[hintKey] ? "Hide cue" : "Show cue"}</button>{revealedHints[hintKey] && <p className="recall-hint-text">{q.hint}</p>}</div>; })}{entry.realLifePrompt && <p className="recall-real-life"><em>Try noticing:</em> {entry.realLifePrompt}</p>}<div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(entry.id, false)}>Revisit tomorrow</button><button type="button" className="sarvam-mini-button recall-ok" onClick={() => markReviewed(entry.id, true)}><Check size={12} /> Remembered</button></div></div>}</div><div className="reflection-entry-tools"><button className="remove-saved" onClick={() => { setEditingEntryId(entry.id); setEditingEntryText(entry.text); }} aria-label="Edit reflection"><Pencil size={13} /> Edit</button><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></div></article>)}</div> : <p className="empty-reflections">Your first reflection can be as small as one sentence.</p>}</section></main>
+    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>Write, speak, or import a note—then pause with a quiet reflection and active recall.</p></div><div className="reflection-header-links"><button className="sarvam-mini-button" onClick={() => go("/companion/reflect")}><Mic size={13} /> Voice discussion</button><button className="sarvam-mini-button" onClick={() => go("/research/actions")}><Sparkles size={13} /> Turn into tasks</button></div></div>{dueReflections.length > 0 && <section className="recall-due-banner"><div><span className="eyebrow">DUE TO REVISIT · {dueReflections.length}</span><h3>{dueReflections[0].recallQuestions?.[0]?.prompt}</h3><p>{dueReflections[0].realLifePrompt}</p></div><div className="recall-due-actions"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(dueReflections[0].id, false)}>Revisit tomorrow</button><button type="button" className="button-primary reflection-save-btn" onClick={() => markReviewed(dueReflections[0].id, true)}>Remembered <Check size={13} /></button></div></section>}<div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span><div className="reflection-prompt-chips">{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div></div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Private on this device</span><div className="editor-topline-controls"><label className="language-select"><span className="sr-only">Link reflection to book</span><select value={selectedBook} onChange={(e) => setSelectedBook(e.target.value)}><option value="">No specific book</option>{allBooks.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}</select></label><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label></div></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><div className="reflection-char-row"><span>Draft auto-saved locally</span><span>{draft.length}/1600</span></div><SarvamVoicePanel mode="reflection" language={language} textDraft={draft} useDictate dictateReference={summarizeCatalog(allBooks)} onTranscript={(transcript, code) => { setDraft((current) => current ? `${current}\n${transcript}` : transcript); if (code && code !== "unknown") { const label = languageCodeToLabel(code); if (SARVAM_LANGUAGES.some((item) => item.label === label)) setLanguage(label); } }} context={{ interestTags: state.interestTags, answers: state.answers, bookTitle: selectedBook ? bookById(selectedBook, allBooks).title : undefined, bookAuthor: selectedBook ? bookById(selectedBook, allBooks).author : undefined, catalogSummary: summarizeCatalog(allBooks) }} voiceLabel="Dictate" askLabel="Pause with AI" leadingAction={<label className="sarvam-upload-button" aria-disabled={Boolean(docStatus)}><FileUp size={14} /> {docStatus || "Import note"}<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden disabled={Boolean(docStatus)} onChange={(e) => { void handleDocumentImport(e.target.files?.[0]); e.target.value = ""; }} /></label>} trailingAction={<button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim()} onClick={addReflection}>Keep note <ArrowRight size={14} /></button>} /></div><div className="reflection-honesty"><span className="sarvam-dot" /><p>Powered by Sarvam AI — Dictate, Document AI, Mayura, Sarvam 105B, Token Factory (GLM / Gemma / Qwen) &amp; Bulbul.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Your reflections</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><label className="recall-model-select"><span>Recall model:</span><select aria-label="Token Factory model for recall quiz" value={recallModel} onChange={(e) => setRecallModel(e.target.value)}>{TOKEN_FACTORY_MODEL_OPTIONS.map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}</select></label></div>{state.reflections.length ? <div className="reflection-list">{state.reflections.map((entry) => <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId, allBooks).title : "Your own thought"}</span></div><div className="reflection-entry-body">{editingEntryId === entry.id ? <div className="reflection-edit-box"><textarea className="reflection-input" rows={3} maxLength={1600} value={editingEntryText} onChange={(e) => setEditingEntryText(e.target.value)} /><div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => setEditingEntryId(null)}>Cancel</button><button type="button" className="button-primary reflection-save-btn" onClick={() => saveEditedReflection(entry.id)}>Save edit</button></div></div> : <p>{entry.text}</p>}<div className="reflection-entry-actions"><button type="button" className="sarvam-mini-button" disabled={generatingId === entry.id} onClick={() => void generateRecallForEntry(entry.id)}><Sparkles size={12} /> {generatingId === entry.id ? "Creating…" : entry.recallQuestions?.length ? "Refresh recall quiz" : "Create recall quiz"}</button>{entry.nextReviewAt && <span className="recall-schedule-pill">Next review: {new Date(entry.nextReviewAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ({entry.reviewIntervalDays ?? 1}d)</span>}</div><div className="evidence-recall-box"><span className="eyebrow">EVIDENCE-BASED RECALL · EXPLAIN FIRST</span><textarea className="reflection-input" rows={2} placeholder="Explain one idea from this note in your own words before checking…" value={attemptDrafts[entry.id] ?? entry.firstAttempt ?? ""} onChange={(e) => setAttemptDrafts((prev) => ({ ...prev, [entry.id]: e.target.value }))} /><button type="button" className="sarvam-mini-button" disabled={checkingId === entry.id} onClick={() => void runEvidenceCheck(entry.id)}><Check size={12} /> {checkingId === entry.id ? "Checking…" : "Check against note"}</button>{entry.evidenceCheck && <div className="evidence-check-result"><small className="grounding-tag">Grounded in: {entry.evidenceCheck.groundedIn}</small><p><b>Accurate:</b> {entry.evidenceCheck.correct.join(" · ")}</p>{entry.evidenceCheck.missing.length > 0 && <p><b>Missing nuance:</b> {entry.evidenceCheck.missing.join(" · ")}</p>}<p><em>{entry.evidenceCheck.nuance}</em></p><p><b>Follow-up:</b> {entry.evidenceCheck.followUp}</p><textarea className="reflection-input" rows={2} placeholder="Second attempt — explain it again with this new clarity…" value={secondDrafts[entry.id] ?? entry.secondAttempt ?? ""} onChange={(e) => setSecondDrafts((prev) => ({ ...prev, [entry.id]: e.target.value }))} /><button type="button" className="sarvam-mini-button recall-ok" onClick={() => saveSecondAttempt(entry.id)}>Save before &amp; after</button>{entry.secondAttempt && <div className="before-after-grid"><div><span>BEFORE</span><p>{entry.firstAttempt}</p></div><div><span>AFTER</span><p>{entry.secondAttempt}</p></div></div>}</div>}</div>{entry.recallQuestions && entry.recallQuestions.length > 0 && <div className="recall-box"><span className="eyebrow">ACTIVE RECALL · {entry.recallModel || "TOKEN FACTORY"}</span>{entry.recallQuestions.map((q, idx) => { const hintKey = `${entry.id}-${idx}`; return <div key={hintKey} className="recall-item"><p><strong>Q{idx + 1}.</strong> {q.prompt}</p><button type="button" className="text-link recall-hint-btn" onClick={() => setRevealedHints((prev) => ({ ...prev, [hintKey]: !prev[hintKey] }))}>{revealedHints[hintKey] ? "Hide cue" : "Show cue"}</button>{revealedHints[hintKey] && <p className="recall-hint-text">{q.hint}</p>}</div>; })}{entry.realLifePrompt && <p className="recall-real-life"><em>Try noticing:</em> {entry.realLifePrompt}</p>}<div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(entry.id, false)}>Revisit tomorrow</button><button type="button" className="sarvam-mini-button recall-ok" onClick={() => markReviewed(entry.id, true)}><Check size={12} /> Remembered</button></div></div>}</div><div className="reflection-entry-tools"><button className="remove-saved" onClick={() => { setEditingEntryId(entry.id); setEditingEntryText(entry.text); }} aria-label="Edit reflection"><Pencil size={13} /> Edit</button><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></div></article>)}</div> : <p className="empty-reflections">Your first reflection can be as small as one sentence.</p>}</section></main>
   );
 }
 
@@ -1171,7 +1388,7 @@ function Journey({ state, update, go }: ExploreProps) {
     return { day, minutes, today: date.toDateString() === new Date().toDateString() };
   });
   const goalPercentage = Math.min(100, Math.round((state.dailyMinutes / Math.max(1, state.dailyGoalMinutes)) * 100));
-  return <main className="journey-page page-frame"><div className="page-heading-row"><div><SectionLabel number="07">Your reading journey</SectionLabel><h1>A rhythm, <em>not a race.</em></h1><p>Whenever you’re ready, your book is waiting.</p></div><div className="journey-top-links"><button className="text-link" onClick={() => go("/companion/reflect")}>Reflect by voice <Mic size={14} /></button><button className="text-link" onClick={() => go("/research/report")}>Weekly report <ArrowRight size={14} /></button><button className="text-link" onClick={() => go("/garden")}>Knowledge Garden <ArrowRight size={14} /></button></div></div><div className="journey-grid"><section className="timer-area"><ReadingTimer book={currentBook} onFinish={logSession} /><div className="gentle-goal"><div><span className="eyebrow">TODAY’S GENTLE GOAL</span><h2>{state.dailyGoalMinutes} minutes, if it feels right.</h2><p>You’ve spent {state.dailyMinutes} minutes with a book today. There’s no catching up to do.</p></div><div className="goal-ring" style={{ "--goal": `${goalPercentage * 3.6}deg` } as CSSProperties}><span>{goalPercentage}<small>%</small></span></div></div><div className="goal-adjust"><span>A comfortable daily invitation</span><div><button onClick={() => update({ dailyGoalMinutes: Math.max(5, state.dailyGoalMinutes - 5) })} aria-label="Reduce daily reading goal">−</button><span>{state.dailyGoalMinutes} min</span><button onClick={() => update({ dailyGoalMinutes: Math.min(60, state.dailyGoalMinutes + 5) })} aria-label="Increase daily reading goal">+</button></div></div></section><section className="week-panel"><div className="week-panel-heading"><SectionLabel number="A WEEK AT YOUR PACE">Reading, gently</SectionLabel><Leaf size={18} /></div><div className="week-bars" role="img" aria-label="Reading activity for the current week">{weekBars.map((item, index) => <div className={`week-day ${item.today ? "today" : ""}`} key={index}><div className="week-bar-track"><span style={{ height: `${item.minutes ? Math.min(100, Math.max(8, item.minutes * 9)) : 0}%` }} /></div><span>{item.day}</span></div>)}</div><p className="week-caption">A small moment counts. A quiet week is still yours.</p><div className="week-total"><span>{state.sessions.reduce((sum, session) => sum + session.minutes, 0)}</span><p>minutes shared with books<br /><small>since you began exploring</small></p></div><div className="session-history"><span className="eyebrow">RECENT MOMENTS</span>{state.sessions.slice(0, 3).length ? state.sessions.slice(0, 3).map((session) => <div className="session-row" key={session.id}><span><BookOpen size={14} />{bookById(session.bookId, allBooks).title}</span><b>{session.minutes} min</b></div>) : <p>Nothing to log until you feel like reading.</p>}</div></section></div><div className="journey-encouragement"><Sprout size={18} /><p>“{state.dailyMinutes ? "A moment of attention is a real beginning." : "Whenever you’re ready, your book is waiting."}”</p><span>There’s no streak to lose.</span></div></main>;
+  return <main className="journey-page page-frame"><div className="page-heading-row"><div><SectionLabel number="07">Your reading journey</SectionLabel><h1>A rhythm, <em>not a race.</em></h1><p>Whenever you’re ready, your book is waiting.</p></div><div className="journey-top-links"><button className="text-link" onClick={() => go("/companion/reflect")}>Reflect by voice <Mic size={14} /></button><button className="text-link" onClick={() => go("/research/report")}>Weekly report <ArrowRight size={14} /></button><button className="text-link" onClick={() => go("/garden")}>Knowledge Garden <ArrowRight size={14} /></button></div></div><div className="journey-grid"><section className="timer-area"><ReadingTimer book={currentBook} onFinish={logSession} /><div className="gentle-goal"><div><span className="eyebrow">TODAY’S GENTLE GOAL</span><h2>{state.dailyGoalMinutes} minutes, if it feels right.</h2><p>You’ve spent {state.dailyMinutes} minutes with a book today. There’s no catching up to do.</p></div><div className="goal-ring" style={{ "--goal": `${goalPercentage * 3.6}deg` } as CSSProperties}><span>{goalPercentage}<small>%</small></span></div></div><div className="goal-adjust"><span>A comfortable daily invitation</span><div><button onClick={() => update({ dailyGoalMinutes: Math.max(5, state.dailyGoalMinutes - 5) })} aria-label="Reduce daily reading goal">−</button><span>{state.dailyGoalMinutes} min</span><button onClick={() => update({ dailyGoalMinutes: Math.min(60, state.dailyGoalMinutes + 5) })} aria-label="Increase daily reading goal">+</button></div></div></section><section className="week-panel"><div className="week-panel-heading"><SectionLabel number="A WEEK AT YOUR PACE">Reading, gently</SectionLabel><Leaf size={18} /></div><div className="week-bars" role="img" aria-label="Reading activity for the current week">{weekBars.map((item, index) => <div className={`week-day ${item.today ? "today" : ""}`} key={index}><div className="week-bar-track"><span style={{ height: `${item.minutes ? Math.min(100, Math.max(8, item.minutes * 9)) : 0}%` }} /></div><span>{item.day}</span></div>)}</div><p className="week-caption">A small moment counts. A quiet week is still yours.</p><div className="week-total"><span>{state.sessions.reduce((sum, session) => sum + session.minutes, 0)}</span><p>minutes shared with books<br /><small>since you began exploring</small></p></div><div className="session-history"><span className="eyebrow">RECENT MOMENTS</span>{state.sessions.slice(0, 3).length ? state.sessions.slice(0, 3).map((session) => <div className="session-row" key={session.id}><span><BookOpen size={14} />{bookById(session.bookId, allBooks).title}</span><b>{session.minutes} min</b></div>) : <p>Nothing to log until you feel like reading.</p>}</div></section></div><AdaptivePlanPanel book={currentBook} state={state} update={update} /><div className="journey-encouragement"><Sprout size={18} /><p>“{state.dailyMinutes ? "A moment of attention is a real beginning." : "Whenever you’re ready, your book is waiting."}”</p><span>There’s no streak to lose.</span></div></main>;
 }
 
 function VoiceStudioCard() {

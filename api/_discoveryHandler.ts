@@ -13,14 +13,24 @@ import {
 
 type TurnItem = { question: string; answer: string };
 
+type EvidenceExtract = {
+  category: "curiosity" | "motivation" | "style" | "barrier" | "emotion" | "aspiration";
+  value: string;
+  quote: string;
+  status: "confirmed" | "uncertain";
+};
+
 type ExtractedPreferences = {
   interests: string[];
   motivations: string[];
+  emotions: string[];
+  aspirations: string[];
   preferredStyle: string;
   readingExperience: ReadingExperience | null;
   dailyReadingMinutes: number | null;
   readingBarriers: string[];
   tonePreference: string;
+  evidenceItems: EvidenceExtract[];
 };
 
 const ALL_DIMENSIONS = [
@@ -47,14 +57,33 @@ function mergePreferences(
   const uniq = (a: string[] = [], b: string[] = [], max = 6) =>
     sanitizeStringArray([...a, ...b], max, 42);
 
+  const seenEvidence = new Set<string>();
+  const mergedEvidence: EvidenceExtract[] = [];
+  for (const item of [...(prev?.evidenceItems ?? []), ...(next.evidenceItems ?? [])]) {
+    if (!item?.value?.trim()) continue;
+    const k = `${item.category}:${item.value.trim().toLowerCase()}`;
+    if (seenEvidence.has(k)) continue;
+    seenEvidence.add(k);
+    mergedEvidence.push({
+      category: item.category,
+      value: item.value.trim().slice(0, 48),
+      quote: (item.quote || "").trim().slice(0, 140),
+      status: item.status === "confirmed" ? "confirmed" : "uncertain",
+    });
+    if (mergedEvidence.length >= 12) break;
+  }
+
   return {
     interests: uniq(prev?.interests, next.interests, 6),
     motivations: uniq(prev?.motivations, next.motivations, 4),
+    emotions: uniq(prev?.emotions, next.emotions, 4),
+    aspirations: uniq(prev?.aspirations, next.aspirations, 4),
     preferredStyle: next.preferredStyle || prev?.preferredStyle || "",
     readingExperience: next.readingExperience ?? prev?.readingExperience ?? null,
     dailyReadingMinutes: next.dailyReadingMinutes ?? prev?.dailyReadingMinutes ?? null,
     readingBarriers: uniq(prev?.readingBarriers, next.readingBarriers, 4),
     tonePreference: next.tonePreference || prev?.tonePreference || "",
+    evidenceItems: mergedEvidence,
   };
 }
 
@@ -151,11 +180,14 @@ export async function handleDiscovery(request: Request): Promise<Response> {
               '- "extracted": {',
               '    "interests": array of 0-4 short English curiosity themes mentioned (e.g. "forest ecology", "creative craft"),',
               '    "motivations": array of 0-3 short themes (e.g. "understand people", "slow down"),',
+              '    "emotions": array of 0-2 emotional tones expressed (e.g. "curious", "overwhelmed by jargon"),',
+              '    "aspirations": array of 0-2 real-life goals or hopes (e.g. "launch a prototype", "sleep calmer"),',
               '    "preferredStyle": short phrase or "" (e.g. "storytelling", "short essays", "practical guides"),',
               '    "readingExperience": one of "beginner", "casual", "regular", "experienced", or null,',
               '    "dailyReadingMinutes": integer 5-120 or null,',
               '    "readingBarriers": array of 0-3 short phrases (e.g. "dense writing", "finding quiet time"),',
-              '    "tonePreference": short phrase or "" (e.g. "calm and reflective", "playful and light")',
+              '    "tonePreference": short phrase or "" (e.g. "calm and reflective", "playful and light"),',
+              '    "evidenceItems": array of 0-4 objects { "category": "curiosity"|"motivation"|"style"|"barrier"|"emotion"|"aspiration", "value": short phrase, "quote": brief exact fragment from the reader\'s answer, "status": "confirmed"|"uncertain" }',
               "  }",
               `Reader language code: ${languageCode}. Write acknowledgement and nextQuestion in that language.`,
               `This is turn ${turnCount} of ${maxTurns}.`,
@@ -192,9 +224,28 @@ export async function handleDiscovery(request: Request): Promise<Response> {
 
     const ext = parsed?.extracted ?? {};
     const minutesVal = Number(ext.dailyReadingMinutes);
+    const validCats = new Set(["curiosity", "motivation", "style", "barrier", "emotion", "aspiration"]);
+    const rawEvidence = Array.isArray(ext.evidenceItems) ? ext.evidenceItems : [];
+    const parsedEvidence: EvidenceExtract[] = rawEvidence
+      .map((item) => {
+        const obj = (item ?? {}) as Record<string, unknown>;
+        const cat = String(obj.category ?? "").toLowerCase();
+        const value = String(obj.value ?? "").trim().slice(0, 48);
+        if (!validCats.has(cat) || !value) return null;
+        return {
+          category: cat as EvidenceExtract["category"],
+          value,
+          quote: String(obj.quote ?? answer).trim().slice(0, 140),
+          status: obj.status === "confirmed" ? "confirmed" : "uncertain",
+        };
+      })
+      .filter((x): x is EvidenceExtract => Boolean(x));
+
     const parsedNext: Partial<ExtractedPreferences> = {
       interests: sanitizeStringArray(ext.interests, 5, 36),
       motivations: sanitizeStringArray(ext.motivations, 3, 42),
+      emotions: sanitizeStringArray(ext.emotions, 3, 36),
+      aspirations: sanitizeStringArray(ext.aspirations, 3, 42),
       preferredStyle: typeof ext.preferredStyle === "string" ? ext.preferredStyle.trim().slice(0, 50) : "",
       readingExperience: ext.readingExperience ? normalizeExperience(ext.readingExperience) : null,
       dailyReadingMinutes:
@@ -203,6 +254,7 @@ export async function handleDiscovery(request: Request): Promise<Response> {
           : null,
       readingBarriers: sanitizeStringArray(ext.readingBarriers, 3, 42),
       tonePreference: typeof ext.tonePreference === "string" ? ext.tonePreference.trim().slice(0, 50) : "",
+      evidenceItems: parsedEvidence,
     };
 
     const extractedPreferences = mergePreferences(body.currentPreferences, parsedNext);
