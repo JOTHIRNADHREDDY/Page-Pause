@@ -4,41 +4,73 @@ import type { Book } from "@/lib/readcompass";
 type Props = {
   book: Book;
   className?: string;
+  priority?: boolean;
 };
 
-export default function BookCover({ book, className = "" }: Props) {
+// Module-level cache of failed/loaded URLs so navigating between Explore, Detail & Library is instant
+const FAILED_URLS = new Set<string>();
+const LOADED_URLS = new Set<string>();
+
+export default function BookCover({ book, className = "", priority = false }: Props) {
+  const isDetail = priority || className.includes("detail-cover");
+
   const candidates = useMemo(() => {
     const urls: string[] = [];
-    const direct = book.coverUrl?.trim();
-    if (direct) urls.push(direct.replace(/^http:\/\//i, "https://"));
+    const pushUnique = (u?: string) => {
+      if (!u) return;
+      const clean = u.trim().replace(/^http:\/\//i, "https://").replace(/&edge=curl/gi, "");
+      if (clean && !urls.includes(clean) && !FAILED_URLS.has(clean)) {
+        urls.push(clean);
+      }
+    };
 
+    // 1. Explicit cover URL from API (fastest, already verified by source)
+    if (book.coverUrl) {
+      const optimized =
+        !isDetail && book.coverUrl.includes("covers.openlibrary.org/b/")
+          ? book.coverUrl.replace(/-L\.jpg/i, "-M.jpg")
+          : book.coverUrl;
+      pushUnique(optimized);
+    }
+
+    // 2. Direct Google Books ID URL (recovers cached discovered books with zero API wait)
+    if (book.id.startsWith("gb-")) {
+      const volumeId = book.id.slice(3).replace(/[^a-zA-Z0-9_-]/g, "");
+      if (volumeId) {
+        pushUnique(
+          `https://books.google.com/books/content?id=${volumeId}&printsec=frontcover&img=1&zoom=1&source=gbs_api`,
+        );
+      }
+    }
+
+    // 3. Single Open Library ISBN lookup (M for small cards = ~5x faster, L for detail view)
     const isbn = book.isbn?.replace(/[^0-9X]/gi, "").trim();
     if (isbn) {
-      const olUrl = `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-L.jpg?default=false`;
-      if (!urls.includes(olUrl)) urls.push(olUrl);
-      const olMedium = `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-M.jpg?default=false`;
-      if (!urls.includes(olMedium)) urls.push(olMedium);
+      const size = isDetail ? "L" : "M";
+      pushUnique(`https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-${size}.jpg?default=false`);
     }
+
     return urls;
-  }, [book.coverUrl, book.isbn]);
+  }, [book.id, book.coverUrl, book.isbn, isDetail]);
 
   const [index, setIndex] = useState(0);
-  const [loaded, setLoaded] = useState(false);
+  const currentUrl = candidates[index];
+  const [loaded, setLoaded] = useState(() => (currentUrl ? LOADED_URLS.has(currentUrl) : false));
 
   useEffect(() => {
     setIndex(0);
-    setLoaded(false);
-  }, [book.id, book.coverUrl, book.isbn]);
+    setLoaded(candidates[0] ? LOADED_URLS.has(candidates[0]) : false);
+  }, [book.id, candidates]);
 
-  const currentUrl = candidates[index];
   const advance = () => {
+    if (currentUrl) FAILED_URLS.add(currentUrl);
     setLoaded(false);
     setIndex((i) => i + 1);
   };
 
   return (
     <div
-      className={`book-cover ${className}`}
+      className={`book-cover ${!loaded && currentUrl ? "is-loading" : ""} ${className}`}
       style={{ "--cover-color": book.palette } as CSSProperties}
       aria-label={`Cover of ${book.title} by ${book.author}`}
     >
@@ -53,15 +85,17 @@ export default function BookCover({ book, className = "" }: Props) {
           key={currentUrl}
           src={currentUrl}
           alt={`Cover of ${book.title}`}
-          loading="lazy"
+          loading={isDetail ? "eager" : "lazy"}
+          decoding="async"
+          fetchPriority={isDetail ? "high" : "auto"}
           referrerPolicy="no-referrer"
           className={loaded ? "is-loaded" : ""}
           onLoad={(event) => {
             const img = event.currentTarget;
-            // Reject 1x1 blank placeholder images from cover CDNs
             if (img.naturalWidth < 12 || img.naturalHeight < 12) {
               advance();
             } else {
+              LOADED_URLS.add(currentUrl);
               setLoaded(true);
             }
           }}

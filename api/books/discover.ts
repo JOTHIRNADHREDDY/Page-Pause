@@ -137,15 +137,18 @@ async function fetchGoogleBooks(query: string, limit: number): Promise<{ books: 
       const desc = info?.description?.trim();
       const year = info?.publishedDate ? info.publishedDate.slice(0, 4) : "Unknown year";
 
+      const volumeId = (item.id ?? String(out.length)).replace(/[^a-zA-Z0-9_-]/g, "");
       const rawThumb = info?.imageLinks?.thumbnail ?? info?.imageLinks?.smallThumbnail;
-      const coverUrl = rawThumb
-        ? rawThumb.replace(/^http:\/\//i, "https://").replace(/&edge=curl/gi, "")
-        : isbn
-          ? `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-L.jpg?default=false`
-          : undefined;
+      const coverUrl = volumeId && rawThumb
+        ? `https://books.google.com/books/content?id=${volumeId}&printsec=frontcover&img=1&zoom=1&source=gbs_api`
+        : rawThumb
+          ? rawThumb.replace(/^http:\/\//i, "https://").replace(/&edge=curl/gi, "")
+          : isbn
+            ? `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-M.jpg?default=false`
+            : undefined;
 
       out.push({
-        id: `gb-${(item.id ?? String(out.length)).replace(/[^a-zA-Z0-9_-]/g, "")}`,
+        id: `gb-${volumeId}`,
         title,
         author,
         isbn,
