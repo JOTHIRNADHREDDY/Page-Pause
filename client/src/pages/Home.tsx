@@ -38,9 +38,17 @@ import { toast } from "sonner";
 import { useLocation } from "wouter";
 import BookCover from "@/components/readcompass/BookCover";
 import BookTranslateBar from "@/components/readcompass/BookTranslateBar";
+import CloudSyncCard from "@/components/readcompass/CloudSyncCard";
 import ResearchWorkbench from "@/components/readcompass/ResearchWorkbench";
 import SarvamVoicePanel from "@/components/readcompass/SarvamVoicePanel";
 import TalkToPause from "@/components/readcompass/TalkToPause";
+import {
+  isSupabaseConfigured,
+  loadStoredSession,
+  pullStateFromSupabase,
+  pushStateToSupabase,
+  type SupabaseSession,
+} from "@/lib/supabase";
 import {
   SARVAM_LANGUAGES,
   TOKEN_FACTORY_MODEL_OPTIONS,
@@ -1290,7 +1298,22 @@ function VoiceStudioCard() {
   );
 }
 
-function YouPage({ state, update, go }: ExploreProps) {
+function YouPage({
+  state,
+  update,
+  go,
+  supabaseSession,
+  onSupabaseSessionChange,
+  onReplaceState,
+  syncStatus,
+  lastSyncedAt,
+}: ExploreProps & {
+  supabaseSession: SupabaseSession | null;
+  onSupabaseSessionChange: (session: SupabaseSession | null) => void;
+  onReplaceState: (next: DemoState) => void;
+  syncStatus: "idle" | "syncing" | "synced" | "error";
+  lastSyncedAt: string | null;
+}) {
   const allBooks = [...books, ...(state.discoveredBooks ?? [])];
   const currentBook = bookById(state.currentBookId, allBooks);
   const toggleReminders = () => {
@@ -1302,7 +1325,7 @@ function YouPage({ state, update, go }: ExploreProps) {
       toast("Gentle invitations paused.");
     }
   };
-  return <main className="you-page page-frame"><div className="you-heading"><span className="eyebrow"><span className="eyebrow-line" /> A space to make your own</span><h1>Your reading life,<br /><em>still unfolding.</em></h1><p>Your curiosity has room to change here.</p></div><div className="you-profile"><div className="you-profile-mark"><Sprout size={30} strokeWidth={1.3} /></div><div><span className="eyebrow">YOUR CURRENT READING PORTRAIT</span><h2>{getPortraitTitle(state)}</h2><p>{state.portraitNote}</p><div className="interest-list">{state.interestTags.slice(0, 4).map((tag) => <span className="interest-pill" key={tag}><span />{tag}</span>)}</div></div><button className="text-link" onClick={() => go("/portrait")}>Refine your portrait <ArrowRight size={14} /></button></div><div className="you-sections"><section className="you-book-section"><SectionLabel number="YOUR CURRENT BOOK">A page to return to</SectionLabel><div className="you-book-row"><BookCover book={currentBook} /><div><h3>{currentBook.title}</h3><p>{currentBook.author}</p><span>{state.readingProgress}% of your reading journey</span></div><button className="text-link" onClick={() => go(`/audition/${currentBook.id}`)}>Continue <ArrowRight size={14} /></button></div><button className="button-dark-outline you-timer-link" onClick={() => go("/journey")}><Timer size={14} /> Open reading timer &amp; weekly log</button></section><section className="you-settings"><SectionLabel number="YOUR PREFERENCES">Make it comfortable</SectionLabel><div className="setting-row"><div><b>Gentle reminders</b><span>Shows a calm daily nudge on your Home page (no push spam).</span></div><button className={`switch-control ${state.remindersEnabled ? "on" : ""}`} role="switch" aria-checked={state.remindersEnabled} onClick={toggleReminders}><span /></button></div><div className="setting-row"><div><b>Warm reading page</b><span>A softer parchment tone for quieter hours.</span></div><button className={`switch-control ${state.warmMode ? "on" : ""}`} role="switch" aria-checked={state.warmMode} onClick={() => update({ warmMode: !state.warmMode })}><span /></button></div><div className="account-note"><span className="privacy-mark"><Check size={13} /></span><p>Your reading journey is saved only in this browser. No account needed; you can reset it below.</p></div></section></div><VoiceStudioCard /><div className="you-bottom-links"><button className="text-link" onClick={() => go("/garden")}><Sprout size={15} /> Explore your Knowledge Garden <ArrowRight size={14} /></button><button className="text-link reset-link" onClick={() => { if (window.confirm("Clear this browser’s Page & Pause journey? This removes saved answers, books, sessions, and reflections.")) { update(createInitialState()); try { window.localStorage.removeItem("readcompass-reflect-draft-v1"); } catch { /* ignore */ } go("/"); toast("Your demo journey has been cleared."); } }}><RotateCcw size={14} /> Clear demo journey</button></div></main>;
+  return <main className="you-page page-frame"><div className="you-heading"><span className="eyebrow"><span className="eyebrow-line" /> A space to make your own</span><h1>Your reading life,<br /><em>still unfolding.</em></h1><p>Your curiosity has room to change here.</p></div><div className="you-profile"><div className="you-profile-mark"><Sprout size={30} strokeWidth={1.3} /></div><div><span className="eyebrow">YOUR CURRENT READING PORTRAIT</span><h2>{getPortraitTitle(state)}</h2><p>{state.portraitNote}</p><div className="interest-list">{state.interestTags.slice(0, 4).map((tag) => <span className="interest-pill" key={tag}><span />{tag}</span>)}</div></div><button className="text-link" onClick={() => go("/portrait")}>Refine your portrait <ArrowRight size={14} /></button></div><div className="you-sections"><section className="you-book-section"><SectionLabel number="YOUR CURRENT BOOK">A page to return to</SectionLabel><div className="you-book-row"><BookCover book={currentBook} /><div><h3>{currentBook.title}</h3><p>{currentBook.author}</p><span>{state.readingProgress}% of your reading journey</span></div><button className="text-link" onClick={() => go(`/audition/${currentBook.id}`)}>Continue <ArrowRight size={14} /></button></div><button className="button-dark-outline you-timer-link" onClick={() => go("/journey")}><Timer size={14} /> Open reading timer &amp; weekly log</button></section><section className="you-settings"><SectionLabel number="YOUR PREFERENCES">Make it comfortable</SectionLabel><div className="setting-row"><div><b>Gentle reminders</b><span>Shows a calm daily nudge on your Home page (no push spam).</span></div><button className={`switch-control ${state.remindersEnabled ? "on" : ""}`} role="switch" aria-checked={state.remindersEnabled} onClick={toggleReminders}><span /></button></div><div className="setting-row"><div><b>Warm reading page</b><span>A softer parchment tone for quieter hours.</span></div><button className={`switch-control ${state.warmMode ? "on" : ""}`} role="switch" aria-checked={state.warmMode} onClick={() => update({ warmMode: !state.warmMode })}><span /></button></div><div className="account-note"><span className="privacy-mark"><Check size={13} /></span><p>{supabaseSession ? `Cloud sync active (${supabaseSession.user.email ?? "signed in"}) with local offline backup.` : "Saved in this browser. Sign in below to sync across devices with Supabase."}</p></div></section></div><CloudSyncCard session={supabaseSession} onSessionChange={onSupabaseSessionChange} state={state} onReplaceState={onReplaceState} syncStatus={syncStatus} lastSyncedAt={lastSyncedAt} /><VoiceStudioCard /><div className="you-bottom-links"><button className="text-link" onClick={() => go("/garden")}><Sprout size={15} /> Explore your Knowledge Garden <ArrowRight size={14} /></button><button className="text-link reset-link" onClick={() => { if (window.confirm("Clear this browser’s Page & Pause journey? This removes saved answers, books, sessions, and reflections.")) { update(createInitialState()); try { window.localStorage.removeItem("readcompass-reflect-draft-v1"); } catch { /* ignore */ } go("/"); toast("Your demo journey has been cleared."); } }}><RotateCcw size={14} /> Clear demo journey</button></div></main>;
 }
 
 function KnowledgeGarden({ state, go }: { state: DemoState; go: (path: string) => void }) {
@@ -1314,7 +1337,67 @@ function KnowledgeGarden({ state, go }: { state: DemoState; go: (path: string) =
 export default function Home() {
   const [state, setState] = useState<DemoState>(() => loadDemoState());
   const [location, setLocation] = useLocation();
-  useEffect(() => { saveDemoState(state); document.documentElement.classList.toggle("warm-reader", state.warmMode); }, [state]);
+  const [supabaseSession, setSupabaseSession] = useState<SupabaseSession | null>(() => loadStoredSession());
+  const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const skipNextSyncRef = useRef(false);
+  const hydratedSessionRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    saveDemoState(state);
+    document.documentElement.classList.toggle("warm-reader", state.warmMode);
+  }, [state]);
+
+  // Initial pull from Supabase on mount when a stored session exists
+  useEffect(() => {
+    if (!supabaseSession || !isSupabaseConfigured()) return;
+    if (hydratedSessionRef.current === supabaseSession.user.id) return;
+    hydratedSessionRef.current = supabaseSession.user.id;
+    let active = true;
+    setSyncStatus("syncing");
+    void pullStateFromSupabase(supabaseSession)
+      .then((res) => {
+        if (!active) return;
+        if (res.hasRemoteData && res.state) {
+          skipNextSyncRef.current = true;
+          setState(res.state);
+        }
+        setSyncStatus("synced");
+        setLastSyncedAt(new Date().toISOString());
+      })
+      .catch(() => {
+        if (active) setSyncStatus("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [supabaseSession]);
+
+  // Debounced auto-push whenever signed-in user updates state
+  useEffect(() => {
+    if (!supabaseSession || !isSupabaseConfigured()) return;
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSyncStatus("syncing");
+      void pushStateToSupabase(supabaseSession, state)
+        .then(() => {
+          setSyncStatus("synced");
+          setLastSyncedAt(new Date().toISOString());
+        })
+        .catch(() => {
+          setSyncStatus("error");
+        });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [state, supabaseSession]);
+
+  const replaceState = (next: DemoState) => {
+    skipNextSyncRef.current = true;
+    setState(next);
+  };
   const go = (path: string) => { setLocation(path); window.scrollTo({ top: 0, behavior: "auto" }); };
   const update = (partial: Partial<DemoState>) => setState((previous) => ({ ...previous, ...partial }));
   const dynamicBookMatch = location.match(/^\/(?:books|audition)\/([^/]+)/);
@@ -1337,7 +1420,24 @@ export default function Home() {
       return <ResearchWorkbench state={state} update={update} go={go} initialTab={initialTab} />;
     }
     if (location === "/journey") return <Journey state={state} update={update} go={go} />;
-    if (location === "/you") return <YouPage state={state} update={update} go={go} />;
+    if (location === "/you") {
+      return (
+        <YouPage
+          state={state}
+          update={update}
+          go={go}
+          supabaseSession={supabaseSession}
+          onSupabaseSessionChange={(next) => {
+            hydratedSessionRef.current = next?.user.id ?? null;
+            setSupabaseSession(next);
+            if (!next) setSyncStatus("idle");
+          }}
+          onReplaceState={replaceState}
+          syncStatus={syncStatus}
+          lastSyncedAt={lastSyncedAt}
+        />
+      );
+    }
     if (location === "/garden") return <KnowledgeGarden state={state} go={go} />;
     return <SanctuaryHome state={state} update={update} go={go} />;
   })();
