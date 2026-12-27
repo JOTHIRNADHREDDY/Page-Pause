@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Bookmark,
   BookMarked,
+  Bot,
   Check,
   Compass,
   ExternalLink,
@@ -15,12 +16,14 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import CoworkAgentTab from "./CoworkAgentTab";
 import {
   fetchCoworkStatusClient,
   generateActionTasksClient,
   generateRoadmapClient,
   generateWeeklyReportClient,
   runDeepResearchClient,
+  type CoworkStatusResponse,
   type DeepResearchResponse,
   type RoadmapResponse,
   type WeeklyReportResponse,
@@ -34,7 +37,7 @@ import {
   type DemoState,
 } from "@/lib/readcompass";
 
-type TabKey = "research" | "roadmap" | "actions" | "report";
+type TabKey = "cowork" | "research" | "roadmap" | "actions" | "report";
 
 export default function ResearchWorkbench({
   state,
@@ -69,7 +72,7 @@ export default function ResearchWorkbench({
   // Weekly report + Cowork webhook state
   const [reportBusy, setReportBusy] = useState(false);
   const [report, setReport] = useState<WeeklyReportResponse | null>(null);
-  const [coworkStatus, setCoworkStatus] = useState<{ configured: boolean } | null>(null);
+  const [coworkStatus, setCoworkStatus] = useState<CoworkStatusResponse | null>(null);
 
   useEffect(() => {
     void fetchCoworkStatusClient().then(setCoworkStatus);
@@ -190,14 +193,18 @@ export default function ResearchWorkbench({
         <div className="section-label"><span>COWORK ASSISTANT</span><span>Research &amp; Planning</span></div>
         <span className="demo-label">
           <span />
-          {coworkStatus?.configured ? "Cowork webhook signed (HMAC)" : "Live research · Google Books + Open Library + 105B"}
+          {coworkStatus?.agentConnected
+            ? `Live Cowork agent · ${coworkStatus.agent?.name ?? "connected"}${coworkStatus.agent?.liveVersion ? ` v${coworkStatus.agent.liveVersion}` : ""}`
+            : coworkStatus?.configured
+              ? "Cowork webhook signed (HMAC)"
+              : "Live research · Google Books + Open Library + 105B"}
         </span>
       </div>
 
       <div className="page-heading-row">
         <div>
           <h1>Deep research, roadmaps <em>&amp; action.</em></h1>
-          <p>Go beyond popular lists, trace cross-book ideas, and turn notes into gentle real-life steps.</p>
+          <p>Run the live Sarvam Cowork agent, compare verified books, build roadmaps, and turn notes into steps.</p>
         </div>
         <button className="button-dark-outline" onClick={() => go("/companion")}>
           Talk to Pause <ArrowRight size={14} />
@@ -205,6 +212,9 @@ export default function ResearchWorkbench({
       </div>
 
       <div className="companion-modes" role="tablist" aria-label="Research assistant sections">
+        <button role="tab" aria-selected={tab === "cowork"} className={tab === "cowork" ? "selected" : ""} onClick={() => setTab("cowork")}>
+          <Bot size={13} /> Cowork Agent
+        </button>
         <button role="tab" aria-selected={tab === "research"} className={tab === "research" ? "selected" : ""} onClick={() => setTab("research")}>
           <Search size={13} /> Deep Research
         </button>
@@ -218,6 +228,10 @@ export default function ResearchWorkbench({
           <FileText size={13} /> Weekly Report
         </button>
       </div>
+
+      {tab === "cowork" && (
+        <CoworkAgentTab state={state} update={update} coworkStatus={coworkStatus} />
+      )}
 
       {tab === "research" && (
         <section className="research-section">

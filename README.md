@@ -41,7 +41,7 @@ flowchart LR
 | **Document AI** | `/doc-ai/v1/job/parse` | Upload PDF/photo reading notes straight into Reflection Studio |
 | **Content Studio (Voice Cloning)** | `/voices/create`, `/voices/clone` | Optional consented custom voice profile on `/you` |
 | **Voice Agents (Talk to Pause)** | `saaras:v4` → `sarvam-105b` → `bulbul:v3` + Samvaad embed (`VITE_SARVAM_AGENT_ID`) | Dedicated `/companion` voice coach, book comparer & post-session reflection chat |
-| **Cowork (Research & Webhook)** | `/api/research/*` + `/api/sarvam/cowork-webhook` | Deep Book Research, Reading Roadmap, Knowledge to Action, Weekly Report & HMAC-signed webhook (`Sarvam-Signature` + `Sarvam-Timestamp`) |
+| **Cowork (Managed Agent + Webhook)** | `page-pause-reading-researcher` (`v1`, `chat.sarvamclaw.sarvam.ai`) + `/api/cowork/run` + `/api/sarvam/cowork-webhook` | **Live** streaming Cowork research agent (`/cowork`, `/research`), Deep Research, Reading Roadmap, Knowledge to Action, Weekly Report & HMAC-signed webhook |
 
 Plus **live Google Books + Open Library search** (`/api/books/discover`), **live Reading Timer & weekly log** (`/journey`), **gentle spaced-repetition recall** (`1 → 3 → 7 → 14 days`), **editable reflections with book picker & auto-saved drafts**, and **fast text-before-TTS replies** (105B shows in ~1.6s while Bulbul streams in parallel).
 

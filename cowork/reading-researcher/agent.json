@@ -1,0 +1,15 @@
+{
+  "name": "page-pause-reading-researcher",
+  "description": "Autonomous reading research, book comparison, roadmap planning, and reflection-to-action assistant for Page & Pause.",
+  "instructionsFile": "AGENT.md",
+  "platform": "Sarvam Managed Agents (chat.sarvamclaw.sarvam.ai)",
+  "webhook": {
+    "url": "https://page-pause.vercel.app/api/sarvam/cowork-webhook",
+    "events": [
+      "turn.completed",
+      "turn.failed",
+      "turn.requires_action",
+      "approval.decided"
+    ]
+  }
+}

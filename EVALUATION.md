@@ -59,6 +59,7 @@ Every persona ran two live requests:
 | Talk to Pause (`Saaras → 105B → Bulbul`) | **Implemented & Tested** | Dedicated `/companion` voice coach, comparer & post-session reflection. |
 | Supabase Auth & Cloud Sync | **Implemented (Dashboard Setup Required)** | Client + SQL migration ready (`supabase/migrations/0001_page_pause_schema.sql`); requires running SQL + adding `VITE_SUPABASE_*` env vars on Vercel. |
 | Voice Agents (Samvaad Dashboard Embed) | **Planned / Optional** | Loader activates automatically once `VITE_SARVAM_AGENT_ID` is set. |
-| Cowork Workspace Webhook | **Partial (Receiver Live)** | HMAC-SHA256 endpoint verified live (`GET/POST /api/sarvam/cowork-webhook`); requires connecting a workspace webhook and setting `SARVAM_COWORK_WEBHOOK_SECRET`. |
+| Cowork Managed Agent (`page-pause-reading-researcher`) | **Implemented & Live** | Deployed v1 (`01MAVEZ3SDTKEHZ1QKE0VTGXM3`) on `chat.sarvamclaw.sarvam.ai` with live SSE streaming (`/cowork`, `/api/cowork/run`), web search verification, Reading DNA context & session continuity. |
+| Cowork Workspace Webhook | **Implemented (Secret Optional)** | HMAC-SHA256 receiver verified live (`GET/POST /api/sarvam/cowork-webhook`); set `SARVAM_COWORK_WEBHOOK_SECRET` to enforce signature verification. |
 | Content Studio (Instant Voice Cloning) | **Partial (Endpoint Live)** | `GET /api/sarvam/voices` verified `200`; UI requires user consent & 10–15s mic sample. |
 | Real-user reading satisfaction study | **Planned** | Synthetic personas run; live human pilot is the next step after the hackathon. |

@@ -852,13 +852,120 @@ export async function generateWeeklyReportClient(payload: {
   return data;
 }
 
-export async function fetchCoworkStatusClient(): Promise<{ configured: boolean; signatureHeaders?: string[] } | null> {
+export type CoworkStatusResponse = {
+  configured: boolean;
+  agentConnected?: boolean;
+  agent?: {
+    id: string;
+    name: string;
+    liveVersion: number | null;
+    deployState: string;
+    agentTypes: string[];
+  } | null;
+  agentError?: string | null;
+  signatureHeaders?: string[];
+};
+
+export async function fetchCoworkStatusClient(): Promise<CoworkStatusResponse | null> {
   try {
     const res = await fetch("/api/sarvam/cowork-webhook", { cache: "no-store" });
     if (!res.ok) return null;
-    return (await res.json()) as { configured: boolean; signatureHeaders?: string[] };
+    return (await res.json()) as CoworkStatusResponse;
   } catch {
     return null;
+  }
+}
+
+export type CoworkStreamCallbacks = {
+  onMeta?: (meta: { agentId: string; agentName: string; liveVersion: number | null; sessionId: string }) => void;
+  onTitle?: (title: string) => void;
+  onTool?: (toolName: string) => void;
+  onReasoning?: () => void;
+  onTextDelta?: (delta: string) => void;
+  onError?: (message: string) => void;
+};
+
+export async function streamCoworkTurnClient(
+  payload: {
+    message: string;
+    sessionId?: string;
+    agentId?: string;
+    context?: {
+      interests?: string[];
+      motivations?: string[];
+      preferredStyle?: string;
+      readingBarriers?: string[];
+      dailyReadingMinutes?: number;
+      preferredLanguage?: string;
+      savedBooks?: { title: string; author: string }[];
+      recentReflections?: string[];
+    };
+  },
+  callbacks: CoworkStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch("/api/cowork/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    const err = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(err?.error ?? `Cowork request failed (HTTP ${res.status}).`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+
+    for (const chunk of chunks) {
+      const dataLines = chunk
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trim());
+      if (!dataLines.length) continue;
+
+      for (const raw of dataLines) {
+        if (raw === "[DONE]") continue;
+        let event: Record<string, unknown>;
+        try {
+          event = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        const type = String(event.type ?? "");
+        if (type === "cowork-meta") {
+          callbacks.onMeta?.({
+            agentId: String(event.agentId ?? ""),
+            agentName: String(event.agentName ?? "page-pause-reading-researcher"),
+            liveVersion: typeof event.liveVersion === "number" ? event.liveVersion : null,
+            sessionId: String(event.sessionId ?? ""),
+          });
+        } else if (type === "data-session-title") {
+          const title = (event.data as { title?: string } | undefined)?.title;
+          if (title) callbacks.onTitle?.(title);
+        } else if (type === "reasoning-delta" || type === "reasoning-start") {
+          callbacks.onReasoning?.();
+        } else if (type === "tool-input-start" || type === "tool-call") {
+          const toolName = String(event.toolName ?? event.name ?? "research tool");
+          callbacks.onTool?.(toolName);
+        } else if (type === "text-delta") {
+          const delta = typeof event.delta === "string" ? event.delta : typeof event.text === "string" ? event.text : "";
+          if (delta) callbacks.onTextDelta?.(delta);
+        } else if (type === "error") {
+          callbacks.onError?.(String(event.error ?? event.errorText ?? "Cowork encountered an error."));
+        }
+      }
+    }
   }
 }
 

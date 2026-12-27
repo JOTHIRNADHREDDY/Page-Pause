@@ -1,7 +1,13 @@
-// Official Sarvam Cowork / Managed Agents webhook receiver.
-// Verifies HMAC-SHA256 using Sarvam-Signature + Sarvam-Timestamp over "{timestamp}.{rawBody}"
-// when SARVAM_COWORK_WEBHOOK_SECRET (whsec_...) is configured in Vercel env vars.
+// Official Sarvam Cowork / Managed Agents router & HMAC-SHA256 webhook receiver.
+// Keeps total Vercel serverless functions at 12/12 by routing:
+//   GET  /api/sarvam/cowork-webhook  -> webhook + live Cowork agent status
+//   POST /api/cowork/run             -> ?action=run    (streams real Cowork agent turn)
+//   POST /api/cowork/agents          -> ?action=agents (lists workspace Cowork agents)
+//   POST /api/sarvam/cowork-webhook  -> HMAC-SHA256 webhook event receiver
 import crypto from "node:crypto";
+import { getCoworkAgentStatus, handleCoworkAgents, handleCoworkRun } from "../_coworkHandler.js";
+
+export const maxDuration = 60;
 
 const SUPPORTED_EVENTS = [
   "turn.completed",
@@ -12,15 +18,22 @@ const SUPPORTED_EVENTS = [
 ] as const;
 
 export async function GET(): Promise<Response> {
-  return Response.json({
-    ok: true,
-    product: "Sarvam Cowork Webhook Receiver",
-    configured: Boolean(process.env.SARVAM_COWORK_WEBHOOK_SECRET?.trim()),
-    supportedEvents: SUPPORTED_EVENTS,
-    signatureHeaders: ["Sarvam-Signature", "Sarvam-Timestamp"],
-    usage:
-      "POST signed events from a Sarvam Cowork workspace webhook (HMAC-SHA256 over '{Sarvam-Timestamp}.{rawBody}').",
-  });
+  const agentStatus = await getCoworkAgentStatus();
+  return Response.json(
+    {
+      ok: true,
+      product: "Sarvam Cowork (Managed Agents + Webhook Receiver)",
+      configured: Boolean(process.env.SARVAM_COWORK_WEBHOOK_SECRET?.trim()),
+      agentConnected: agentStatus.connected,
+      agent: agentStatus.agent,
+      agentError: agentStatus.error,
+      supportedEvents: SUPPORTED_EVENTS,
+      signatureHeaders: ["Sarvam-Signature", "Sarvam-Timestamp"],
+      usage:
+        "POST /api/cowork/run to stream a live Cowork agent turn, or POST signed webhook events with Sarvam-Signature + Sarvam-Timestamp.",
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 function timingSafeEqualHex(a: string, b: string): boolean {
@@ -31,6 +44,15 @@ function timingSafeEqualHex(a: string, b: string): boolean {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const url = new URL(request.url, "http://localhost");
+  const action = url.searchParams.get("action");
+  if (action === "run" || url.pathname.endsWith("/cowork/run")) {
+    return handleCoworkRun(request);
+  }
+  if (action === "agents" || url.pathname.endsWith("/cowork/agents")) {
+    return handleCoworkAgents();
+  }
+
   const rawBody = await request.text();
   const secret = process.env.SARVAM_COWORK_WEBHOOK_SECRET?.trim();
 

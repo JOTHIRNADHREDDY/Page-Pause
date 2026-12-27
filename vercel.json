@@ -30,6 +30,14 @@
       "destination": "/api/books/discover?action=report"
     },
     {
+      "source": "/api/cowork/run",
+      "destination": "/api/sarvam/cowork-webhook?action=run"
+    },
+    {
+      "source": "/api/cowork/agents",
+      "destination": "/api/sarvam/cowork-webhook?action=agents"
+    },
+    {
       "source": "/((?!assets/|images/|api/).*)",
       "destination": "/index.html"
     }

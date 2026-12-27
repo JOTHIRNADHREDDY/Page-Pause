@@ -1632,8 +1632,8 @@ export default function Home() {
     if (location === "/companion" || location === "/companion/reflect") {
       return <TalkToPause state={state} update={update} go={go} initialMode={location.endsWith("/reflect") ? "session_reflection" : "companion"} />;
     }
-    if (location === "/research" || location === "/research/actions" || location === "/research/roadmap" || location === "/research/report") {
-      const initialTab = location.endsWith("/actions") ? "actions" : location.endsWith("/roadmap") ? "roadmap" : location.endsWith("/report") ? "report" : "research";
+    if (location === "/cowork" || location === "/research" || location === "/research/actions" || location === "/research/roadmap" || location === "/research/report") {
+      const initialTab = location === "/cowork" ? "cowork" : location.endsWith("/actions") ? "actions" : location.endsWith("/roadmap") ? "roadmap" : location.endsWith("/report") ? "report" : "cowork";
       return <ResearchWorkbench state={state} update={update} go={go} initialTab={initialTab} />;
     }
     if (location === "/journey") return <Journey state={state} update={update} go={go} />;
