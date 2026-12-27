@@ -3,6 +3,7 @@
 > Find books for the questions you care about. A calm place to read more and remember what stays with you.
 
 **Live demo:** [https://page-pause.vercel.app](https://page-pause.vercel.app)  
+**Demo video (1:48, Bulbul narration):** [Watch `demo/page-pause-demo.mp4`](https://github.com/JOTHIRNADHREDDY/Page-Pause/blob/main/demo/page-pause-demo.mp4) ([direct MP4](https://raw.githubusercontent.com/JOTHIRNADHREDDY/Page-Pause/main/demo/page-pause-demo.mp4))  
 **Evaluation & transparency report:** [`EVALUATION.md`](EVALUATION.md)  
 **Hackathon:** Sarvam Year-End Hackathon · *Read More Books (Resolution 01)*
 
