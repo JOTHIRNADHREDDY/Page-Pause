@@ -784,6 +784,12 @@ function Explore({ state, update, go }: ExploreProps) {
   const [searchingLive, setSearchingLive] = useState(false);
   const [liveLabel, setLiveLabel] = useState("");
   const [liveSources, setLiveSources] = useState<DiscoverBooksSources | null>(null);
+  const [disagreeBook, setDisagreeBook] = useState<Book | null>(null);
+  const [disagreeReason, setDisagreeReason] = useState("");
+  const [disagreeNote, setDisagreeNote] = useState("");
+  const [disagreeBusy, setDisagreeBusy] = useState(false);
+  const [disagreeProposal, setDisagreeProposal] = useState<FeedbackAnalysisResponse | null>(null);
+  const DISAGREE_REASONS = ["Too long for my pace", "Too theoretical / dense", "Not my topic", "Wrong writing style", "Already familiar"];
   const allBooks = useMemo(() => [...books, ...(state.discoveredBooks ?? [])], [state.discoveredBooks]);
   useEffect(() => { let alive = true; void mockServices.getBookShelf().then((items) => { if (alive) setShelf(items); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; }; }, []);
   const runLiveSearch = async (event?: FormEvent) => {
@@ -816,25 +822,108 @@ function Explore({ state, update, go }: ExploreProps) {
       setSearchingLive(false);
     }
   };
-  const rejectBook = async (book: Book) => {
-    const reason = window.prompt(
-      `Why isn't “${book.title}” right for you? (e.g. too long, too dense, wrong style, already familiar)`,
-      "Too theoretical or not the style I want",
-    );
-    if (!reason || !reason.trim()) return;
+  const openDisagree = (book: Book) => {
+    setDisagreeBook(book);
+    setDisagreeReason("");
+    setDisagreeNote("");
+    setDisagreeProposal(null);
+  };
+  const analyzeDisagreement = async () => {
+    if (!disagreeBook) return;
+    const summaryReason = disagreeReason || disagreeNote.trim() || "Not the right fit right now";
+    setDisagreeBusy(true);
+    try {
+      const res = await analyzeAuditionFeedbackClient({
+        book: { title: disagreeBook.title, author: disagreeBook.author, form: disagreeBook.form, complexity: disagreeBook.complexity },
+        reaction: summaryReason,
+        topicFit: summaryReason.toLowerCase().includes("topic") ? "mismatch" : undefined,
+        styleFit: summaryReason.toLowerCase().includes("style") ? "mismatch" : undefined,
+        difficultyFit: summaryReason.toLowerCase().includes("dense") || summaryReason.toLowerCase().includes("theoretical") ? "too_hard" : undefined,
+        note: disagreeNote.trim(),
+        currentDNA: getActiveReadingDNA(state),
+      });
+      setDisagreeProposal(res);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not analyze disagreement right now.");
+    } finally {
+      setDisagreeBusy(false);
+    }
+  };
+  const finishDisagreementAndRerank = async (applyDNAUpdate: boolean) => {
+    if (!disagreeBook) return;
+    const book = disagreeBook;
+    const reasonText = [disagreeReason, disagreeNote.trim()].filter(Boolean).join(" — ") || "Not the right fit right now";
     const nextRejectedIds = Array.from(new Set([...(state.rejectedBookIds ?? []), book.id]));
     const nextHistory = [
-      { bookId: book.id, title: book.title, author: book.author, reason: reason.trim(), at: new Date().toISOString() },
+      { bookId: book.id, title: book.title, author: book.author, reason: reasonText, at: new Date().toISOString() },
       ...(state.rejectedHistory ?? []),
     ].slice(0, 12);
-    const activeDNA = getActiveReadingDNA(state);
-    update({ rejectedBookIds: nextRejectedIds, rejectedHistory: nextHistory });
-    toast.success(`Got it — won't repeat “${book.title}”. Re-ranking alternatives…`);
+
+    const baseDNA = getActiveReadingDNA(state);
+    let nextDNA = baseDNA;
+    let nextInterestTags = state.interestTags;
+
+    if (applyDNAUpdate && disagreeProposal) {
+      const pc = disagreeProposal.proposedChanges;
+      const removeSet = new Set(pc.removeInterests.map((s) => s.toLowerCase()));
+      const mergedInterests = Array.from(
+        new Set([...baseDNA.interests.filter((i) => !removeSet.has(i.toLowerCase())), ...pc.addInterests]),
+      ).slice(0, 6);
+      const mergedBarriers = Array.from(new Set([...baseDNA.readingBarriers, ...pc.addBarriers])).slice(0, 4);
+      const changed: string[] = [];
+      if (pc.preferredStyle && pc.preferredStyle !== baseDNA.preferredStyle) changed.push(`style → ${pc.preferredStyle}`);
+      if (pc.readingExperience && pc.readingExperience !== baseDNA.readingExperience) changed.push(`experience → ${pc.readingExperience}`);
+      if (pc.tonePreference && pc.tonePreference !== baseDNA.tonePreference) changed.push(`tone → ${pc.tonePreference}`);
+      const added = [
+        ...pc.addInterests.filter((x) => !baseDNA.interests.includes(x)),
+        ...pc.addBarriers.filter((x) => !baseDNA.readingBarriers.includes(x)).map((b) => `barrier: ${b}`),
+      ];
+      const revision: DNARevision = {
+        version: baseDNA.version + 1,
+        at: new Date().toISOString(),
+        source: "audition",
+        summary: `Refined after disagreeing with “${book.title}”: ${reasonText}.`,
+        added,
+        changed,
+        removed: pc.removeInterests,
+      };
+      const newEvidence: DNAEvidenceItem = {
+        id: crypto.randomUUID(),
+        category: pc.addBarriers.length ? "barrier" : "style",
+        value: pc.addBarriers[0] || pc.preferredStyle || reasonText.slice(0, 42),
+        quote: `Disagreed with ${book.title}: ${reasonText}`.slice(0, 140),
+        status: "confirmed",
+        source: "audition",
+        updatedAt: new Date().toISOString(),
+      };
+      nextDNA = {
+        ...baseDNA,
+        interests: mergedInterests,
+        readingBarriers: mergedBarriers,
+        preferredStyle: pc.preferredStyle || baseDNA.preferredStyle,
+        readingExperience: pc.readingExperience ?? baseDNA.readingExperience,
+        tonePreference: pc.tonePreference || baseDNA.tonePreference,
+        evidence: [...(baseDNA.evidence ?? []), newEvidence].slice(-18),
+        revisions: [revision, ...(baseDNA.revisions ?? [])].slice(0, 12),
+        version: baseDNA.version + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      nextInterestTags = mergedInterests;
+    }
+
+    setDisagreeBusy(true);
+    update({
+      rejectedBookIds: nextRejectedIds,
+      rejectedHistory: nextHistory,
+      readingDNA: nextDNA,
+      interestTags: nextInterestTags,
+    });
+
     try {
       const res = await discoverBooksLiveClient({
         query: searchQuery.trim() || liveLabel || undefined,
-        interestTags: state.interestTags,
-        readingDNA: activeDNA,
+        interestTags: nextInterestTags,
+        readingDNA: nextDNA,
         excludeIds: nextRejectedIds,
         limit: 4,
       });
@@ -843,9 +932,20 @@ function Explore({ state, update, go }: ExploreProps) {
         notPrioritizedBooks: res.notPrioritized ?? [],
         rejectedBookIds: nextRejectedIds,
         rejectedHistory: nextHistory,
+        readingDNA: nextDNA,
+        interestTags: nextInterestTags,
       });
+      toast.success(
+        applyDNAUpdate
+          ? `Reading DNA updated to v${nextDNA.version} & re-ranked alternatives without “${book.title}”.`
+          : `Excluded “${book.title}” and re-ranked alternatives.`,
+      );
     } catch {
-      // Keep local exclusion even if network fails
+      toast.info(`Excluded “${book.title}” locally.`);
+    } finally {
+      setDisagreeBusy(false);
+      setDisagreeBook(null);
+      setDisagreeProposal(null);
     }
   };
   const toggleCompare = (id: string) => setCompareIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length >= 3 ? (toast.info("Compare up to three books at a time."), current) : [...current, id]);
@@ -892,9 +992,71 @@ function Explore({ state, update, go }: ExploreProps) {
           </div>
           <div className="book-row">
             {state.discoveredBooks.map((book) => (
-              <BookCard key={book.id} book={book} saved={saved(book.id)} compared={compareIds.includes(book.id)} onOpen={() => go(`/books/${book.id}`)} onSave={() => toggleSave(book.id)} onCompare={() => toggleCompare(book.id)} onDisagree={() => void rejectBook(book)} />
+              <BookCard key={book.id} book={book} saved={saved(book.id)} compared={compareIds.includes(book.id)} onOpen={() => go(`/books/${book.id}`)} onSave={() => toggleSave(book.id)} onCompare={() => toggleCompare(book.id)} onDisagree={() => openDisagree(book)} />
             ))}
           </div>
+          {disagreeBook && (
+            <section className="disagree-panel" aria-label="Understand disagreement and update Reading DNA">
+              <div className="disagree-panel-head">
+                <div>
+                  <span className="eyebrow">UNDERSTAND DISAGREEMENT · STEP {disagreeProposal ? "2 OF 2" : "1 OF 2"}</span>
+                  <h3>Why isn’t <em>{disagreeBook.title}</em> the right fit?</h3>
+                </div>
+                <button type="button" className="modal-close" onClick={() => { setDisagreeBook(null); setDisagreeProposal(null); }} aria-label="Close disagreement panel"><X size={16} /></button>
+              </div>
+              <div className="reaction-options">
+                {DISAGREE_REASONS.map((reason) => (
+                  <button
+                    key={reason}
+                    type="button"
+                    className={disagreeReason === reason ? "selected" : ""}
+                    onClick={() => setDisagreeReason(reason)}
+                  >
+                    {disagreeReason === reason && <Check size={12} />} {reason}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                className="modal-input"
+                value={disagreeNote}
+                onChange={(e) => setDisagreeNote(e.target.value)}
+                placeholder="Optional note (e.g. I prefer concrete stories over abstract theory)…"
+                maxLength={240}
+              />
+              {!disagreeProposal ? (
+                <div className="disagree-actions">
+                  <button type="button" className="button-primary" disabled={disagreeBusy || (!disagreeReason && !disagreeNote.trim())} onClick={() => void analyzeDisagreement()}>
+                    {disagreeBusy ? <><span className="button-wait" /> Understanding…</> : <><Sparkles size={14} /> Suggest Reading DNA update</>}
+                  </button>
+                  <button type="button" className="text-link" disabled={disagreeBusy} onClick={() => void finishDisagreementAndRerank(false)}>
+                    Just hide &amp; re-rank
+                  </button>
+                </div>
+              ) : (
+                <div className="dna-proposal-card">
+                  <span className="eyebrow">CONFIRM PREFERENCE CHANGES · {disagreeProposal.model.toUpperCase()}</span>
+                  <p>{disagreeProposal.summary}</p>
+                  <div className="dna-proposal-diffs">
+                    {disagreeProposal.proposedChanges.addInterests.length > 0 && <span>+ Interests: {disagreeProposal.proposedChanges.addInterests.join(", ")}</span>}
+                    {disagreeProposal.proposedChanges.removeInterests.length > 0 && <span>− Interests: {disagreeProposal.proposedChanges.removeInterests.join(", ")}</span>}
+                    {disagreeProposal.proposedChanges.preferredStyle && <span>Style → {disagreeProposal.proposedChanges.preferredStyle}</span>}
+                    {disagreeProposal.proposedChanges.readingExperience && <span>Experience → {disagreeProposal.proposedChanges.readingExperience}</span>}
+                    {disagreeProposal.proposedChanges.addBarriers.length > 0 && <span>+ Barrier: {disagreeProposal.proposedChanges.addBarriers.join(", ")}</span>}
+                    {disagreeProposal.proposedChanges.tonePreference && <span>Tone → {disagreeProposal.proposedChanges.tonePreference}</span>}
+                  </div>
+                  <div className="disagree-actions">
+                    <button type="button" className="button-primary reflection-save-btn" disabled={disagreeBusy} onClick={() => void finishDisagreementAndRerank(true)}>
+                      {disagreeBusy ? <><span className="button-wait" /> Updating…</> : <><Check size={13} /> Approve update &amp; re-rank</>}
+                    </button>
+                    <button type="button" className="sarvam-mini-button" disabled={disagreeBusy} onClick={() => void finishDisagreementAndRerank(false)}>
+                      Skip DNA update, just hide
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
           {state.notPrioritizedBooks && state.notPrioritizedBooks.length > 0 && (
             <div className="not-prioritized-box">
               <span className="eyebrow">WHY THESE WEREN’T PRIORITIZED</span>

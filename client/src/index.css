@@ -1293,6 +1293,14 @@ h1 em, h2 em, p em { font-weight: 400; }
   background: transparent; color: #5c6458; font-size: 10px; cursor: pointer;
 }
 .disagree-toggle:hover { border-color: #a96d62; color: #7f3d32; }
+.disagree-panel {
+  position: relative; margin: 18px 0; padding: 18px 20px;
+  border: 1px solid #d1d8c8; border-left: 3px solid var(--amber);
+  border-radius: 0 10px 10px 0; background: #f4f6ef;
+}
+.disagree-panel-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: 12px; }
+.disagree-panel-head h3 { margin: 4px 0 0; font-size: 16px; color: var(--forest); }
+.disagree-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
 .why-drawer {
   margin-top: 8px; padding: 9px 11px; border-radius: 6px;
   background: #f5f3ea; border: 1px solid #e1ddd1; font-size: 10.5px; line-height: 1.45;

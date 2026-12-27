@@ -50,6 +50,20 @@ const FALLBACK_QUESTIONS: Record<(typeof ALL_DIMENSIONS)[number], string> = {
   dailyReadingMinutes: "What amount of quiet reading time could feel kind to you on an ordinary day?",
 };
 
+const LANGUAGE_NAMES: Record<string, string> = {
+  "en-IN": "English",
+  "te-IN": "Telugu (తెలుగు)",
+  "hi-IN": "Hindi (हिन्दी)",
+  "ta-IN": "Tamil (தமிழ்)",
+  "kn-IN": "Kannada (ಕನ್ನಡ)",
+  "ml-IN": "Malayalam (മലയാളം)",
+  "bn-IN": "Bengali (বাংলা)",
+  "mr-IN": "Marathi (मराठी)",
+  "gu-IN": "Gujarati (ગુજરાતી)",
+  "pa-IN": "Punjabi (ਪੰਜਾਬੀ)",
+  "od-IN": "Odia (ଓଡ଼ିଆ)",
+};
+
 function mergePreferences(
   prev: Partial<ExtractedPreferences> | undefined,
   next: Partial<ExtractedPreferences>,
@@ -189,7 +203,7 @@ export async function handleDiscovery(request: Request): Promise<Response> {
               '    "tonePreference": short phrase or "" (e.g. "calm and reflective", "playful and light"),',
               '    "evidenceItems": array of 0-4 objects { "category": "curiosity"|"motivation"|"style"|"barrier"|"emotion"|"aspiration", "value": short phrase, "quote": brief exact fragment from the reader\'s answer, "status": "confirmed"|"uncertain" }',
               "  }",
-              `Reader language code: ${languageCode}. Write acknowledgement and nextQuestion in that language.`,
+              `CRITICAL LANGUAGE RULE: Write "acknowledgement" and "nextQuestion" STRICTLY in ${LANGUAGE_NAMES[languageCode] ?? "English"} (${languageCode}). Do NOT switch to Hindi or any other language/script.`,
               `This is turn ${turnCount} of ${maxTurns}.`,
             ].join("\n"),
           },
