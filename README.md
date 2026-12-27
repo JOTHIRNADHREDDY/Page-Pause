@@ -3,6 +3,7 @@
 > Find books for the questions you care about. A calm place to read more and remember what stays with you.
 
 **Live demo:** [https://page-pause.vercel.app](https://page-pause.vercel.app)  
+**Evaluation & transparency report:** [`EVALUATION.md`](EVALUATION.md)  
 **Hackathon:** Sarvam Year-End Hackathon · *Read More Books (Resolution 01)*
 
 Page & Pause is a quiet, curiosity-first reading companion. Instead of starting with bestseller lists or ratings, it starts with what *you* are curious about—and lets you talk or type in your own language with no account required.
