@@ -309,6 +309,8 @@ export async function handleKnowledgeToAction(request: Request): Promise<Respons
   let body: {
     reflections?: { text: string; bookTitle?: string }[];
     goals?: string[];
+    interests?: string[];
+    count?: number;
   };
   try {
     body = await request.json();
@@ -320,6 +322,7 @@ export async function handleKnowledgeToAction(request: Request): Promise<Respons
   if (!reflections.length) {
     return Response.json({ ok: false, error: "Add at least one reflection note first." }, { status: 400 });
   }
+  const desiredCount = Math.max(1, Math.min(3, Number(body.count) || 3));
 
   const t0 = Date.now();
   try {
@@ -337,16 +340,16 @@ export async function handleKnowledgeToAction(request: Request): Promise<Respons
     }>(
       [
         "You turn a reader's personal reflections into practical, gentle, real-life experiments (Knowledge to Action).",
-        "Never be preachy or overwhelming. Tasks should take 5–30 minutes and connect directly to the reader's own notes.",
+        "Never be preachy or overwhelming. Tasks should take 5–30 minutes and connect directly to the reader's own notes, interests, and goals.",
         "Return ONLY valid JSON:",
         '- "summary": 1 warm sentence connecting their notes to action',
-        '- "tasks": 1-3 concrete items with { "title", "sourceBook", "whyItMatters", "trigger" (specific cue like "Before your next project session"), "timeframe" (e.g. "Today · 5 min"), "estimatedMinutes": integer 5-30, "effort": "tiny" | "small" | "focused" }',
+        `- "tasks": exactly ${desiredCount} concrete item(s) with { "title", "sourceBook", "whyItMatters", "trigger" (specific cue like "Before your next project session"), "timeframe" (e.g. "Today · 5 min"), "estimatedMinutes": integer 5-30, "effort": "tiny" | "small" | "focused" }`,
       ].join("\n"),
-      { reflections, goals: body.goals ?? [] },
+      { reflections, goals: body.goals ?? [], interests: body.interests ?? [] },
       1100,
     );
 
-    const tasks = (res.data?.tasks ?? []).slice(0, 4).map((t) => ({
+    const tasks = (res.data?.tasks ?? []).slice(0, desiredCount).map((t) => ({
       title: String(t.title ?? "").trim().slice(0, 120),
       sourceBook: String(t.sourceBook ?? "Your reflections").trim().slice(0, 80),
       whyItMatters: String(t.whyItMatters ?? "").trim().slice(0, 200),

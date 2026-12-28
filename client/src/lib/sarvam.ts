@@ -529,6 +529,8 @@ export async function evidenceCheckRecallClient(payload: {
   bookTitle?: string;
   bookAuthor?: string;
   bookDescription?: string;
+  readerInterests?: string[];
+  readerGoals?: string[];
 }): Promise<EvidenceCheck & { ok: true; model: string; durationMs: number }> {
   const res = await fetch("/api/sarvam/recall", {
     method: "POST",
@@ -802,6 +804,8 @@ export type GeneratedActionsResponse = {
 export async function generateActionTasksClient(payload: {
   reflections: { text: string; bookTitle?: string }[];
   goals?: string[];
+  interests?: string[];
+  count?: number;
 }): Promise<GeneratedActionsResponse> {
   const res = await fetch("/api/research/actions", {
     method: "POST",

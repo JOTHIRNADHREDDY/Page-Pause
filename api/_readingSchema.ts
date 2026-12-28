@@ -451,11 +451,18 @@ export function rankBooksForDNA(
   const goalTokens = tokenSet(dna?.motivations ?? []);
   const styleTokens = tokenSet([dna?.preferredStyle ?? "", dna?.readingStyle ?? ""]);
   const toneTokens = tokenSet([dna?.tonePreference ?? ""]);
-  const readerLevel = DIFFICULTY_RANK[normalizeExperience(dna?.readingExperience ?? "casual")];
+  const readerExp = normalizeExperience(dna?.readingExperience ?? "casual");
+  const readerLevel = DIFFICULTY_RANK[readerExp];
   const dailyMinutes = Number(dna?.dailyReadingMinutes) || 10;
+  const barrierText = (dna?.readingBarriers ?? []).join(" ").toLowerCase();
+  const avoidsTheory = /theor|dense|jargon|academic|textbook|heavy|dry|long|hard/.test(barrierText);
+  const wantsBeginner = readerExp === "beginner" || /beginner|never finished|first book|simple|short|easy/.test(`${barrierText} ${dna?.preferredStyle ?? ""}`.toLowerCase());
+
+  const ACADEMIC_HEAVY_RE = /\b(handbook|textbook|symposium|proceedings|manual|encyclopedia|monograph|curriculum|young adult literature|educators|classroom|teaching|dissertation|workbook|study guide)\b/i;
 
   return [...candidates]
     .map((book) => {
+      const metaText = `${book.title} ${book.description} ${book.form}`;
       const bookTopicTokens = tokenSet([book.title, book.description, book.form, ...book.topics]);
       const bookStyleTokens = tokenSet([book.form, book.experience, book.complexity]);
       const bookToneTokens = tokenSet([...book.toneTags, book.experience]);
@@ -464,21 +471,31 @@ export function rankBooksForDNA(
       const goals = goalTokens.size ? overlapRatio(goalTokens, bookTopicTokens) : interests * 0.8 + 0.2;
       const style = styleTokens.size ? overlapRatio(styleTokens, bookStyleTokens) : 0.55;
 
+      const isHeavyAcademic = ACADEMIC_HEAVY_RE.test(metaText);
       const bookLevel = DIFFICULTY_RANK[book.difficultyLevel ?? "casual"];
       const diffGap = Math.abs(readerLevel - bookLevel);
-      const difficulty = diffGap === 0 ? 1 : diffGap === 1 ? 0.72 : diffGap === 2 ? 0.45 : 0.25;
+      let difficulty = diffGap === 0 ? 1 : diffGap === 1 ? 0.72 : diffGap === 2 ? 0.45 : 0.25;
+      if (isHeavyAcademic && (avoidsTheory || wantsBeginner)) {
+        difficulty = Math.max(0.1, difficulty - 0.55);
+      }
 
       const emotion = toneTokens.size ? overlapRatio(toneTokens, bookToneTokens) : 0.55;
 
       const pages = book.pages ?? 280;
       const time =
         dailyMinutes <= 10
-          ? pages <= 260 ? 0.95 : pages <= 340 ? 0.72 : 0.5
+          ? pages <= 240 ? 0.96 : pages <= 320 ? 0.72 : 0.42
           : dailyMinutes <= 20
-            ? pages <= 380 ? 0.9 : 0.65
+            ? pages <= 360 ? 0.92 : pages <= 480 ? 0.62 : 0.35
             : 0.88;
 
       const exploration = book.source === "openlibrary" || book.source === "google_books" ? 0.8 : 0.6;
+
+      let barrierPenalty = 0;
+      if (isHeavyAcademic && (avoidsTheory || wantsBeginner)) barrierPenalty += 0.28;
+      if (avoidsTheory && pages > 420) barrierPenalty += 0.14;
+      if (wantsBeginner && pages > 360) barrierPenalty += 0.12;
+      if (wantsBeginner && book.source === "curated") barrierPenalty -= 0.08; // gentle boost for verified approachable titles
 
       const weightedTotal =
         interests * RANKING_WEIGHTS.interests +
@@ -487,7 +504,8 @@ export function rankBooksForDNA(
         difficulty * RANKING_WEIGHTS.difficulty +
         emotion * RANKING_WEIGHTS.emotion +
         time * RANKING_WEIGHTS.time +
-        exploration * RANKING_WEIGHTS.exploration;
+        exploration * RANKING_WEIGHTS.exploration -
+        barrierPenalty;
 
       return {
         book: {

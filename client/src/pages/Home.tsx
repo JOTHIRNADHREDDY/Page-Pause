@@ -60,6 +60,7 @@ import {
   createCustomVoiceClient,
   discoverBooksLiveClient,
   evidenceCheckRecallClient,
+  generateActionTasksClient,
   generatePortraitClient,
   generateRecallClient,
   languageCodeToLabel,
@@ -1364,6 +1365,19 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
   const [attemptDrafts, setAttemptDrafts] = useState<Record<string, string>>({});
   const [secondDrafts, setSecondDrafts] = useState<Record<string, string>>({});
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [draftSource, setDraftSource] = useState<"typed" | "dictate" | "document_ai">("typed");
+  const [journalFilter, setJournalFilter] = useState<"all" | "due" | "insights">("all");
+  const [journalSearch, setJournalSearch] = useState("");
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<{
+    entryId: string;
+    title: string;
+    trigger: string;
+    whyItMatters: string;
+    sourceBook: string;
+    estimatedMinutes: number;
+    effort: "tiny" | "small" | "focused";
+  } | null>(null);
   const allBooks = [...books, ...(state.discoveredBooks ?? [])];
   useEffect(() => {
     try {
@@ -1383,6 +1397,7 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
       const result = await parseDocumentNoteWithSarvam(file, (s) => setDocStatus(s));
       if (result.extractedText) {
         setDraft((current) => current ? `${current}\n\n${result.extractedText}` : result.extractedText);
+        setDraftSource("document_ai");
         toast.success(`Imported ${result.pagesProcessed || 1} page(s) via Sarvam Document AI.`);
       } else {
         toast.info("Document AI finished, but no readable text was found in that file.");
@@ -1439,9 +1454,16 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
   };
   const addReflection = () => {
     if (!draft.trim()) return;
-    const reflection = { id: crypto.randomUUID(), text: draft.trim(), bookId: selectedBook || undefined, createdAt: new Date().toISOString() };
+    const reflection = {
+      id: crypto.randomUUID(),
+      text: draft.trim(),
+      bookId: selectedBook || undefined,
+      sourceType: draftSource,
+      createdAt: new Date().toISOString(),
+    };
     update({ reflections: [reflection, ...state.reflections] });
     setDraft("");
+    setDraftSource("typed");
     try { window.localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     toast.success("A thought worth keeping, saved here.");
   };
@@ -1454,6 +1476,7 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
     }
     setCheckingId(entryId);
     try {
+      const dna = getActiveReadingDNA(state);
       const linked = entry.bookId ? bookById(entry.bookId, allBooks) : undefined;
       const check = await evidenceCheckRecallClient({
         firstAttempt,
@@ -1461,6 +1484,8 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
         bookTitle: linked?.title,
         bookAuthor: linked?.author,
         bookDescription: linked?.description,
+        readerInterests: dna.interests,
+        readerGoals: dna.motivations,
       });
       update({
         reflections: state.reflections.map((item) =>
@@ -1468,12 +1493,18 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
             ? {
                 ...item,
                 firstAttempt,
+                extractedInsight: check.extractedInsight || item.extractedInsight,
                 evidenceCheck: {
                   correct: check.correct,
                   missing: check.missing,
+                  misunderstandings: check.misunderstandings ?? [],
+                  extractedInsight: check.extractedInsight,
                   nuance: check.nuance,
                   followUp: check.followUp,
                   groundedIn: check.groundedIn,
+                  sourceAvailable: check.sourceAvailable,
+                  sourceWarning: check.sourceWarning,
+                  dnaHint: check.dnaHint,
                 },
                 reviewIntervalDays: item.reviewIntervalDays ?? 1,
                 nextReviewAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
@@ -1481,13 +1512,121 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
             : item,
         ),
       });
-      toast.success("Evidence check complete — try refining your explanation below.");
+      toast.success("Evidence check complete — insight extracted.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Evidence check unavailable.");
     } finally {
       setCheckingId(null);
     }
   };
+  const connectInsightToDNA = (entryId: string, hint: { interest?: string; barrier?: string }) => {
+    const base = getActiveReadingDNA(state);
+    const nextInterests = hint.interest
+      ? Array.from(new Set([...base.interests, hint.interest])).slice(0, 6)
+      : base.interests;
+    const nextBarriers = hint.barrier
+      ? Array.from(new Set([...base.readingBarriers, hint.barrier])).slice(0, 4)
+      : base.readingBarriers;
+    const label = hint.interest || hint.barrier || "reflection insight";
+    const evidence: DNAEvidenceItem = {
+      id: crypto.randomUUID(),
+      category: hint.barrier && !hint.interest ? "barrier" : "curiosity",
+      value: label,
+      quote: (state.reflections.find((r) => r.id === entryId)?.text ?? label).slice(0, 140),
+      status: "confirmed",
+      source: "reflection",
+      updatedAt: new Date().toISOString(),
+    };
+    const revision: DNARevision = {
+      version: base.version + 1,
+      at: new Date().toISOString(),
+      source: "audition",
+      summary: `Updated from Reflection Studio insight: ${label}.`,
+      added: [label],
+      changed: [],
+      removed: [],
+    };
+    update({
+      interestTags: nextInterests,
+      readingDNA: {
+        ...base,
+        interests: nextInterests,
+        readingBarriers: nextBarriers,
+        evidence: [...(base.evidence ?? []), evidence].slice(-18),
+        revisions: [revision, ...(base.revisions ?? [])].slice(0, 12),
+        version: base.version + 1,
+        updatedAt: new Date().toISOString(),
+      },
+    });
+    toast.success(`Added “${label}” to Reading DNA v${base.version + 1}.`);
+  };
+  const proposeActionForEntry = async (entryId: string) => {
+    const entry = state.reflections.find((r) => r.id === entryId);
+    if (!entry || actionBusyId) return;
+    setActionBusyId(entryId);
+    try {
+      const dna = getActiveReadingDNA(state);
+      const res = await generateActionTasksClient({
+        reflections: [{ text: entry.extractedInsight || entry.text, bookTitle: entry.bookId ? bookById(entry.bookId, allBooks).title : undefined }],
+        goals: dna.motivations,
+        interests: dna.interests,
+        count: 1,
+      });
+      const t = res.tasks[0];
+      if (!t) {
+        toast.info("Could not generate an action for this note.");
+        return;
+      }
+      setPendingAction({
+        entryId,
+        title: t.title,
+        trigger: t.trigger || "Before your next quiet pause",
+        whyItMatters: t.whyItMatters,
+        sourceBook: t.sourceBook,
+        estimatedMinutes: t.estimatedMinutes ?? 10,
+        effort: t.effort,
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Action generation failed.");
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+  const acceptPendingAction = () => {
+    if (!pendingAction || !pendingAction.title.trim()) return;
+    const taskId = crypto.randomUUID();
+    const newTask = {
+      id: taskId,
+      title: pendingAction.title.trim(),
+      sourceBook: pendingAction.sourceBook,
+      whyItMatters: pendingAction.whyItMatters,
+      trigger: pendingAction.trigger.trim(),
+      timeframe: `Today · ~${pendingAction.estimatedMinutes} min`,
+      estimatedMinutes: pendingAction.estimatedMinutes,
+      effort: pendingAction.effort,
+      done: false,
+      createdAt: new Date().toISOString(),
+    };
+    update({
+      actionTasks: [newTask, ...(state.actionTasks ?? [])].slice(0, 20),
+      reflections: state.reflections.map((r) => r.id === pendingAction.entryId ? { ...r, linkedActionId: taskId } : r),
+    });
+    setPendingAction(null);
+    toast.success("Action accepted and added to your Knowledge-to-Action list.");
+  };
+  const filteredReflections = state.reflections.filter((entry) => {
+    if (journalFilter === "due") {
+      const isDue = entry.recallQuestions?.length && (!entry.nextReviewAt || new Date(entry.nextReviewAt).getTime() <= Date.now());
+      if (!isDue) return false;
+    }
+    if (journalFilter === "insights" && !entry.extractedInsight && !entry.evidenceCheck) return false;
+    if (journalSearch.trim()) {
+      const q = journalSearch.toLowerCase();
+      const bookTitle = entry.bookId ? bookById(entry.bookId, allBooks).title.toLowerCase() : "";
+      if (!entry.text.toLowerCase().includes(q) && !bookTitle.includes(q) && !(entry.extractedInsight ?? "").toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
   const saveSecondAttempt = (entryId: string) => {
     const second = (secondDrafts[entryId] ?? "").trim();
     if (!second) return;
@@ -1509,7 +1648,7 @@ function ReflectionStudio({ state, update, go }: { state: DemoState; update: (pa
     toast.success("Reflection updated.");
   };
   return (
-    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>Write, speak, or import a note—then pause with a quiet reflection and active recall.</p></div><div className="reflection-header-links"><button className="sarvam-mini-button" onClick={() => go("/companion/reflect")}><Mic size={13} /> Voice discussion</button><button className="sarvam-mini-button" onClick={() => go("/research/actions")}><Sparkles size={13} /> Turn into tasks</button></div></div>{dueReflections.length > 0 && <section className="recall-due-banner"><div><span className="eyebrow">DUE TO REVISIT · {dueReflections.length}</span><h3>{dueReflections[0].recallQuestions?.[0]?.prompt}</h3><p>{dueReflections[0].realLifePrompt}</p></div><div className="recall-due-actions"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(dueReflections[0].id, false)}>Revisit tomorrow</button><button type="button" className="button-primary reflection-save-btn" onClick={() => markReviewed(dueReflections[0].id, true)}>Remembered <Check size={13} /></button></div></section>}<div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span><div className="reflection-prompt-chips">{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div></div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Private on this device</span><div className="editor-topline-controls"><label className="language-select"><span className="sr-only">Link reflection to book</span><select value={selectedBook} onChange={(e) => setSelectedBook(e.target.value)}><option value="">No specific book</option>{allBooks.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}</select></label><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label></div></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><div className="reflection-char-row"><span>Draft auto-saved locally</span><span>{draft.length}/1600</span></div><SarvamVoicePanel mode="reflection" language={language} textDraft={draft} useDictate dictateReference={summarizeCatalog(allBooks)} onTranscript={(transcript, code) => { setDraft((current) => current ? `${current}\n${transcript}` : transcript); if (code && code !== "unknown") { const label = languageCodeToLabel(code); if (SARVAM_LANGUAGES.some((item) => item.label === label)) setLanguage(label); } }} context={{ interestTags: state.interestTags, answers: state.answers, bookTitle: selectedBook ? bookById(selectedBook, allBooks).title : undefined, bookAuthor: selectedBook ? bookById(selectedBook, allBooks).author : undefined, catalogSummary: summarizeCatalog(allBooks) }} voiceLabel="Dictate" askLabel="Pause with AI" leadingAction={<label className="sarvam-upload-button" aria-disabled={Boolean(docStatus)}><FileUp size={14} /> {docStatus || "Import note"}<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden disabled={Boolean(docStatus)} onChange={(e) => { void handleDocumentImport(e.target.files?.[0]); e.target.value = ""; }} /></label>} trailingAction={<button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim()} onClick={addReflection}>Keep note <ArrowRight size={14} /></button>} /></div><div className="reflection-honesty"><span className="sarvam-dot" /><p>Powered by Sarvam AI — Dictate, Document AI, Mayura, Sarvam 105B, Token Factory (GLM / Gemma / Qwen) &amp; Bulbul.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Your reflections</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><label className="recall-model-select"><span>Recall model:</span><select aria-label="Token Factory model for recall quiz" value={recallModel} onChange={(e) => setRecallModel(e.target.value)}>{TOKEN_FACTORY_MODEL_OPTIONS.map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}</select></label></div>{state.reflections.length ? <div className="reflection-list">{state.reflections.map((entry) => <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId, allBooks).title : "Your own thought"}</span></div><div className="reflection-entry-body">{editingEntryId === entry.id ? <div className="reflection-edit-box"><textarea className="reflection-input" rows={3} maxLength={1600} value={editingEntryText} onChange={(e) => setEditingEntryText(e.target.value)} /><div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => setEditingEntryId(null)}>Cancel</button><button type="button" className="button-primary reflection-save-btn" onClick={() => saveEditedReflection(entry.id)}>Save edit</button></div></div> : <p>{entry.text}</p>}<div className="reflection-entry-actions"><button type="button" className="sarvam-mini-button" disabled={generatingId === entry.id} onClick={() => void generateRecallForEntry(entry.id)}><Sparkles size={12} /> {generatingId === entry.id ? "Creating…" : entry.recallQuestions?.length ? "Refresh recall quiz" : "Create recall quiz"}</button>{entry.nextReviewAt && <span className="recall-schedule-pill">Next review: {new Date(entry.nextReviewAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ({entry.reviewIntervalDays ?? 1}d)</span>}</div><div className="evidence-recall-box"><span className="eyebrow">EVIDENCE-BASED RECALL · EXPLAIN FIRST</span><textarea className="reflection-input" rows={2} placeholder="Explain one idea from this note in your own words before checking…" value={attemptDrafts[entry.id] ?? entry.firstAttempt ?? ""} onChange={(e) => setAttemptDrafts((prev) => ({ ...prev, [entry.id]: e.target.value }))} /><button type="button" className="sarvam-mini-button" disabled={checkingId === entry.id} onClick={() => void runEvidenceCheck(entry.id)}><Check size={12} /> {checkingId === entry.id ? "Checking…" : "Check against note"}</button>{entry.evidenceCheck && <div className="evidence-check-result"><small className="grounding-tag">Grounded in: {entry.evidenceCheck.groundedIn}</small><p><b>Accurate:</b> {entry.evidenceCheck.correct.join(" · ")}</p>{entry.evidenceCheck.missing.length > 0 && <p><b>Missing nuance:</b> {entry.evidenceCheck.missing.join(" · ")}</p>}<p><em>{entry.evidenceCheck.nuance}</em></p><p><b>Follow-up:</b> {entry.evidenceCheck.followUp}</p><textarea className="reflection-input" rows={2} placeholder="Second attempt — explain it again with this new clarity…" value={secondDrafts[entry.id] ?? entry.secondAttempt ?? ""} onChange={(e) => setSecondDrafts((prev) => ({ ...prev, [entry.id]: e.target.value }))} /><button type="button" className="sarvam-mini-button recall-ok" onClick={() => saveSecondAttempt(entry.id)}>Save before &amp; after</button>{entry.secondAttempt && <div className="before-after-grid"><div><span>BEFORE</span><p>{entry.firstAttempt}</p></div><div><span>AFTER</span><p>{entry.secondAttempt}</p></div></div>}</div>}</div>{entry.recallQuestions && entry.recallQuestions.length > 0 && <div className="recall-box"><span className="eyebrow">ACTIVE RECALL · {entry.recallModel || "TOKEN FACTORY"}</span>{entry.recallQuestions.map((q, idx) => { const hintKey = `${entry.id}-${idx}`; return <div key={hintKey} className="recall-item"><p><strong>Q{idx + 1}.</strong> {q.prompt}</p><button type="button" className="text-link recall-hint-btn" onClick={() => setRevealedHints((prev) => ({ ...prev, [hintKey]: !prev[hintKey] }))}>{revealedHints[hintKey] ? "Hide cue" : "Show cue"}</button>{revealedHints[hintKey] && <p className="recall-hint-text">{q.hint}</p>}</div>; })}{entry.realLifePrompt && <p className="recall-real-life"><em>Try noticing:</em> {entry.realLifePrompt}</p>}<div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(entry.id, false)}>Revisit tomorrow</button><button type="button" className="sarvam-mini-button recall-ok" onClick={() => markReviewed(entry.id, true)}><Check size={12} /> Remembered</button></div></div>}</div><div className="reflection-entry-tools"><button className="remove-saved" onClick={() => { setEditingEntryId(entry.id); setEditingEntryText(entry.text); }} aria-label="Edit reflection"><Pencil size={13} /> Edit</button><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></div></article>)}</div> : <p className="empty-reflections">Your first reflection can be as small as one sentence.</p>}</section></main>
+    <main className="reflection-page page-frame"><div className="reflection-header"><div><SectionLabel number="06">Reflection Studio</SectionLabel><h1>What stayed with <em>you today?</em></h1><p>Write, speak, or import a note—then pause with a quiet reflection and active recall.</p></div><div className="reflection-header-links"><button className="sarvam-mini-button" onClick={() => go("/companion/reflect")}><Mic size={13} /> Voice discussion</button><button className="sarvam-mini-button" onClick={() => go("/research/actions")}><Sparkles size={13} /> Turn into tasks</button></div></div>{dueReflections.length > 0 && <section className="recall-due-banner"><div><span className="eyebrow">DUE TO REVISIT · {dueReflections.length}</span><h3>{dueReflections[0].recallQuestions?.[0]?.prompt}</h3><p>{dueReflections[0].realLifePrompt}</p></div><div className="recall-due-actions"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(dueReflections[0].id, false)}>Revisit tomorrow</button><button type="button" className="button-primary reflection-save-btn" onClick={() => markReviewed(dueReflections[0].id, true)}>Remembered <Check size={13} /></button></div></section>}<div className="reflection-workspace"><section className="reflection-write"><div className="reflection-prompt-list"><span className="eyebrow">IF A QUESTION HELPS</span><div className="reflection-prompt-chips">{REFLECTION_PROMPTS.map((prompt) => <button key={prompt} onClick={() => setDraft((current) => current ? `${current}\n\n${prompt} ` : `${prompt} `)}>{prompt}<ArrowDownRight size={13} /></button>)}</div></div><div className="reflection-editor"><div className="editor-topline"><span><span className="privacy-dot" /> Private on this device</span><div className="editor-topline-controls"><label className="language-select"><span className="sr-only">Link reflection to book</span><select value={selectedBook} onChange={(e) => setSelectedBook(e.target.value)}><option value="">No specific book</option>{allBooks.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}</select></label><label className="language-select"><span className="sr-only">Reflection language</span><select value={language} onChange={(e) => setLanguage(e.target.value)}>{SARVAM_LANGUAGES.map((lang) => <option key={lang.code} value={lang.label}>{lang.label}</option>)}</select></label></div></div><label htmlFor="reflection-input" className="sr-only">Write your reflection</label><textarea id="reflection-input" className="reflection-input main-reflection-input" rows={7} maxLength={1600} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A thought, a question, a connection to your own life…" /><div className="reflection-char-row"><span>Draft auto-saved locally</span><span>{draft.length}/1600</span></div><SarvamVoicePanel mode="reflection" language={language} textDraft={draft} useDictate dictateReference={summarizeCatalog(allBooks)} onTranscript={(transcript, code) => { setDraft((current) => current ? `${current}\n${transcript}` : transcript); setDraftSource("dictate"); if (code && code !== "unknown") { const label = languageCodeToLabel(code); if (SARVAM_LANGUAGES.some((item) => item.label === label)) setLanguage(label); } }} context={{ interestTags: state.interestTags, answers: state.answers, bookTitle: selectedBook ? bookById(selectedBook, allBooks).title : undefined, bookAuthor: selectedBook ? bookById(selectedBook, allBooks).author : undefined, catalogSummary: summarizeCatalog(allBooks) }} voiceLabel="Dictate" askLabel="Pause with AI" leadingAction={<label className="sarvam-upload-button" aria-disabled={Boolean(docStatus)}><FileUp size={14} /> {docStatus || "Import note"}<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden disabled={Boolean(docStatus)} onChange={(e) => { void handleDocumentImport(e.target.files?.[0]); e.target.value = ""; }} /></label>} trailingAction={<button type="button" className="button-primary reflection-save-btn" disabled={!draft.trim()} onClick={addReflection}>Keep note <ArrowRight size={14} /></button>} /></div><div className="reflection-honesty"><span className="sarvam-dot" /><p>Powered by Sarvam AI — Dictate, Document AI, Mayura, Sarvam 105B, Token Factory (GLM / Gemma / Qwen) &amp; Bulbul.</p></div></section><aside className="reflection-side"><div className="reflection-plant"><Flower2 size={24} strokeWidth={1.3} /><span>✳</span></div><p>“An idea becomes yours when you give it a place to land.”</p><span className="aside-attribution">A thought to carry gently</span><div className="reflection-count"><span>{state.reflections.length}</span><p>{state.reflections.length === 1 ? "thought" : "thoughts"} you’ve kept</p></div></aside></div><section className="saved-reflections"><div className="reflection-list-heading"><div><SectionLabel number="A PRIVATE NOTEBOOK">Personal knowledge journal</SectionLabel><h2>Thoughts you’ve gathered.</h2></div><label className="recall-model-select"><span>Recall model:</span><select aria-label="Token Factory model for recall quiz" value={recallModel} onChange={(e) => setRecallModel(e.target.value)}>{TOKEN_FACTORY_MODEL_OPTIONS.map((opt) => <option key={opt.id} value={opt.id}>{opt.label}</option>)}</select></label></div>{state.reflections.length > 0 && <div className="journal-toolbar"><div className="library-filters">{([["all", `All (${state.reflections.length})`], ["insights", `With insights (${state.reflections.filter((r) => r.extractedInsight || r.evidenceCheck).length})`], ["due", `Due for review (${dueReflections.length})`]] as const).map(([key, label]) => <button key={key} type="button" className={journalFilter === key ? "selected" : ""} onClick={() => setJournalFilter(key)}>{label}</button>)}</div><input type="text" className="journal-search" value={journalSearch} onChange={(e) => setJournalSearch(e.target.value)} placeholder="Search notes, books, or insights…" aria-label="Search knowledge journal" /></div>}{filteredReflections.length ? <div className="reflection-list">{filteredReflections.map((entry) => { const linkedAction = entry.linkedActionId ? (state.actionTasks ?? []).find((t) => t.id === entry.linkedActionId) : undefined; return <article className="reflection-entry" key={entry.id}><div className="reflection-entry-date">{new Date(entry.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}<span>{entry.bookId ? bookById(entry.bookId, allBooks).title : "Your own thought"}</span>{entry.sourceType && entry.sourceType !== "typed" && <small className="source-type-badge">{entry.sourceType === "document_ai" ? "Document AI" : "Dictate"}</small>}</div><div className="reflection-entry-body">{editingEntryId === entry.id ? <div className="reflection-edit-box"><textarea className="reflection-input" rows={3} maxLength={1600} value={editingEntryText} onChange={(e) => setEditingEntryText(e.target.value)} /><div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => setEditingEntryId(null)}>Cancel</button><button type="button" className="button-primary reflection-save-btn" onClick={() => saveEditedReflection(entry.id)}>Save edit</button></div></div> : <p>{entry.text}</p>}{entry.extractedInsight && <p className="extracted-insight-pill"><b>Key insight:</b> {entry.extractedInsight}</p>}<div className="reflection-entry-actions"><button type="button" className="sarvam-mini-button" disabled={generatingId === entry.id} onClick={() => void generateRecallForEntry(entry.id)}><Sparkles size={12} /> {generatingId === entry.id ? "Creating…" : entry.recallQuestions?.length ? "Refresh recall quiz" : "Create recall quiz"}</button><button type="button" className="sarvam-mini-button" disabled={actionBusyId === entry.id} onClick={() => void proposeActionForEntry(entry.id)}><ArrowRight size={12} /> {actionBusyId === entry.id ? "Drafting…" : "Turn into 1 action"}</button>{entry.nextReviewAt && <span className="recall-schedule-pill">Next review: {new Date(entry.nextReviewAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ({entry.reviewIntervalDays ?? 1}d)</span>}</div>{pendingAction && pendingAction.entryId === entry.id && <div className="action-proposal-box"><span className="eyebrow">PROPOSED PRACTICAL ACTION · EDIT BEFORE ACCEPTING</span><input type="text" className="modal-input" value={pendingAction.title} onChange={(e) => setPendingAction({ ...pendingAction, title: e.target.value })} placeholder="Action title" /><input type="text" className="modal-input" value={pendingAction.trigger} onChange={(e) => setPendingAction({ ...pendingAction, trigger: e.target.value })} placeholder="When / trigger cue" /><div className="action-proposal-meta"><label>Minutes <input type="number" min={5} max={60} value={pendingAction.estimatedMinutes} onChange={(e) => setPendingAction({ ...pendingAction, estimatedMinutes: Math.max(5, Math.min(60, Number(e.target.value) || 5)) })} /></label><select value={pendingAction.effort} onChange={(e) => setPendingAction({ ...pendingAction, effort: e.target.value as "tiny" | "small" | "focused" })}><option value="tiny">Tiny</option><option value="small">Small</option><option value="focused">Focused</option></select></div><div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => setPendingAction(null)}>Dismiss</button><button type="button" className="button-primary reflection-save-btn" onClick={acceptPendingAction}><Check size={12} /> Accept action</button></div></div>}{linkedAction && <div className="linked-action-note"><Check size={12} /> <span><b>{linkedAction.done ? "Done:" : "Action:"}</b> {linkedAction.title}{linkedAction.trigger ? ` · Trigger: ${linkedAction.trigger}` : ""}</span></div>}<div className="evidence-recall-box"><span className="eyebrow">EVIDENCE-BASED RECALL · EXPLAIN FIRST</span><textarea className="reflection-input" rows={2} placeholder="Explain one idea from this note in your own words before checking…" value={attemptDrafts[entry.id] ?? entry.firstAttempt ?? ""} onChange={(e) => setAttemptDrafts((prev) => ({ ...prev, [entry.id]: e.target.value }))} /><button type="button" className="sarvam-mini-button" disabled={checkingId === entry.id} onClick={() => void runEvidenceCheck(entry.id)}><Check size={12} /> {checkingId === entry.id ? "Checking…" : "Check against note"}</button>{entry.evidenceCheck && <div className="evidence-check-result">{entry.evidenceCheck.sourceWarning && <p className="source-warning-note">{entry.evidenceCheck.sourceWarning}</p>}<small className="grounding-tag">Grounded in: {entry.evidenceCheck.groundedIn}</small><p><b>Accurate:</b> {entry.evidenceCheck.correct.join(" · ")}</p>{entry.evidenceCheck.missing.length > 0 && <p><b>Missing concepts:</b> {entry.evidenceCheck.missing.join(" · ")}</p>}{entry.evidenceCheck.misunderstandings && entry.evidenceCheck.misunderstandings.length > 0 && <p className="misunderstanding-note"><b>Check this nuance:</b> {entry.evidenceCheck.misunderstandings.join(" · ")}</p>}<p><em>{entry.evidenceCheck.nuance}</em></p><p><b>Follow-up:</b> {entry.evidenceCheck.followUp}</p>{entry.evidenceCheck.dnaHint && (entry.evidenceCheck.dnaHint.interest || entry.evidenceCheck.dnaHint.barrier) && <button type="button" className="sarvam-mini-button" onClick={() => connectInsightToDNA(entry.id, entry.evidenceCheck!.dnaHint!)}><Sparkles size={11} /> Save “{entry.evidenceCheck.dnaHint.interest || entry.evidenceCheck.dnaHint.barrier}” to Reading DNA</button>}<textarea className="reflection-input" rows={2} placeholder="Second attempt — explain it again with this new clarity…" value={secondDrafts[entry.id] ?? entry.secondAttempt ?? ""} onChange={(e) => setSecondDrafts((prev) => ({ ...prev, [entry.id]: e.target.value }))} /><button type="button" className="sarvam-mini-button recall-ok" onClick={() => saveSecondAttempt(entry.id)}>Save before &amp; after</button>{entry.secondAttempt && <div className="before-after-grid"><div><span>BEFORE</span><p>{entry.firstAttempt}</p></div><div><span>AFTER</span><p>{entry.secondAttempt}</p></div></div>}</div>}</div>{entry.recallQuestions && entry.recallQuestions.length > 0 && <div className="recall-box"><span className="eyebrow">ACTIVE RECALL · {entry.recallModel || "TOKEN FACTORY"}</span>{entry.recallQuestions.map((q, idx) => { const hintKey = `${entry.id}-${idx}`; return <div key={hintKey} className="recall-item"><p><strong>Q{idx + 1}.</strong> {q.prompt}</p><button type="button" className="text-link recall-hint-btn" onClick={() => setRevealedHints((prev) => ({ ...prev, [hintKey]: !prev[hintKey] }))}>{revealedHints[hintKey] ? "Hide cue" : "Show cue"}</button>{revealedHints[hintKey] && <p className="recall-hint-text">{q.hint}</p>}</div>; })}{entry.realLifePrompt && <p className="recall-real-life"><em>Try noticing:</em> {entry.realLifePrompt}</p>}<div className="recall-review-row"><button type="button" className="sarvam-mini-button" onClick={() => markReviewed(entry.id, false)}>Revisit tomorrow</button><button type="button" className="sarvam-mini-button recall-ok" onClick={() => markReviewed(entry.id, true)}><Check size={12} /> Remembered</button></div></div>}</div><div className="reflection-entry-tools"><button className="remove-saved" onClick={() => { setEditingEntryId(entry.id); setEditingEntryText(entry.text); }} aria-label="Edit reflection"><Pencil size={13} /> Edit</button><button className="remove-saved" onClick={() => { update({ reflections: state.reflections.filter((item) => item.id !== entry.id) }); toast("Reflection deleted."); }} aria-label="Delete reflection"><Trash2 size={14} /> Delete</button></div></article>; })}</div> : <p className="empty-reflections">{state.reflections.length ? "No reflections match that filter." : "Your first reflection can be as small as one sentence."}</p>}</section></main>
   );
 }
 

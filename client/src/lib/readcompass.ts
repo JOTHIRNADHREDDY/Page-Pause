@@ -70,15 +70,23 @@ export type RecallQuestion = {
 export type EvidenceCheck = {
   correct: string[];
   missing: string[];
+  misunderstandings?: string[];
+  extractedInsight?: string;
   nuance: string;
   followUp: string;
   groundedIn: string;
+  sourceAvailable?: boolean;
+  sourceWarning?: string | null;
+  dnaHint?: { interest?: string; barrier?: string } | null;
 };
 
 export type Reflection = {
   id: string;
   text: string;
   bookId?: string;
+  sourceType?: "typed" | "dictate" | "document_ai";
+  extractedInsight?: string;
+  linkedActionId?: string;
   createdAt: string;
   recallQuestions?: RecallQuestion[];
   realLifePrompt?: string;

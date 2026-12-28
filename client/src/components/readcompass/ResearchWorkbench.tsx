@@ -67,6 +67,8 @@ export default function ResearchWorkbench({
   // Knowledge to action state
   const [actionsBusy, setActionsBusy] = useState(false);
   const [actionsSummary, setActionsSummary] = useState("");
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [proposedTasks, setProposedTasks] = useState<ActionTask[]>([]);
   const tasks: ActionTask[] = state.actionTasks ?? [];
 
   // Weekly report + Cowork webhook state
@@ -137,6 +139,8 @@ export default function ResearchWorkbench({
           bookTitle: r.bookId ? bookById(r.bookId, allBooks).title : undefined,
         })),
         goals: dna.motivations,
+        interests: dna.interests,
+        count: 3,
       });
       setActionsSummary(res.summary);
       const created: ActionTask[] = res.tasks.map((t) => ({
@@ -145,8 +149,8 @@ export default function ResearchWorkbench({
         done: false,
         createdAt: new Date().toISOString(),
       }));
-      update({ actionTasks: [...created, ...tasks].slice(0, 20) });
-      toast.success(`Added ${created.length} practical reading experiments.`);
+      setProposedTasks(created);
+      toast.success(`Drafted ${created.length} suggestions — accept, edit, or dismiss each below.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not generate action plan.");
     } finally {
@@ -379,6 +383,54 @@ export default function ResearchWorkbench({
             </button>
           </div>
           {actionsSummary && <p className="research-summary-line">{actionsSummary}</p>}
+          {proposedTasks.length > 0 && (
+            <div className="proposed-tasks-wrap">
+              <span className="eyebrow">REVIEW SUGGESTIONS · ACCEPT, MODIFY OR DISMISS</span>
+              {proposedTasks.map((pt) => (
+                <div key={pt.id} className="action-proposal-box">
+                  <input
+                    type="text"
+                    className="modal-input"
+                    value={pt.title}
+                    onChange={(e) =>
+                      setProposedTasks((prev) => prev.map((x) => (x.id === pt.id ? { ...x, title: e.target.value } : x)))
+                    }
+                    aria-label="Edit suggested action title"
+                  />
+                  <input
+                    type="text"
+                    className="modal-input"
+                    value={pt.trigger ?? ""}
+                    onChange={(e) =>
+                      setProposedTasks((prev) => prev.map((x) => (x.id === pt.id ? { ...x, trigger: e.target.value } : x)))
+                    }
+                    placeholder="Trigger cue (when you will try this)"
+                    aria-label="Edit suggested action trigger"
+                  />
+                  <div className="recall-review-row">
+                    <button
+                      type="button"
+                      className="sarvam-mini-button"
+                      onClick={() => setProposedTasks((prev) => prev.filter((x) => x.id !== pt.id))}
+                    >
+                      Dismiss
+                    </button>
+                    <button
+                      type="button"
+                      className="button-primary reflection-save-btn"
+                      onClick={() => {
+                        update({ actionTasks: [pt, ...tasks].slice(0, 20) });
+                        setProposedTasks((prev) => prev.filter((x) => x.id !== pt.id));
+                        toast.success("Action accepted.");
+                      }}
+                    >
+                      <Check size={12} /> Accept
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           {tasks.length > 0 ? (
             <div className="action-task-list">
               {tasks.map((task) => (
@@ -396,10 +448,40 @@ export default function ResearchWorkbench({
                     {task.done && <Check size={13} />}
                   </button>
                   <div>
-                    <strong>{task.title}</strong>
-                    <p>{task.whyItMatters}</p>
-                    {task.trigger && <p className="task-trigger"><b>Trigger:</b> {task.trigger}</p>}
-                    <small>{task.sourceBook} · {task.timeframe}{task.estimatedMinutes ? ` · ~${task.estimatedMinutes} min` : ""} · {task.effort}</small>
+                    {editingTaskId === task.id ? (
+                      <div className="action-inline-edit">
+                        <input
+                          type="text"
+                          className="modal-input"
+                          value={task.title}
+                          onChange={(e) =>
+                            update({ actionTasks: tasks.map((t) => (t.id === task.id ? { ...t, title: e.target.value } : t)) })
+                          }
+                        />
+                        <input
+                          type="text"
+                          className="modal-input"
+                          value={task.trigger ?? ""}
+                          onChange={(e) =>
+                            update({ actionTasks: tasks.map((t) => (t.id === task.id ? { ...t, trigger: e.target.value } : t)) })
+                          }
+                          placeholder="Trigger cue"
+                        />
+                        <button type="button" className="sarvam-mini-button recall-ok" onClick={() => setEditingTaskId(null)}>
+                          <Check size={11} /> Done editing
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <strong>{task.title}</strong>
+                        <p>{task.whyItMatters}</p>
+                        {task.trigger && <p className="task-trigger"><b>Trigger:</b> {task.trigger}</p>}
+                        <small>{task.sourceBook} · {task.timeframe}{task.estimatedMinutes ? ` · ~${task.estimatedMinutes} min` : ""} · {task.effort}</small>
+                        <button type="button" className="text-link task-edit-link" onClick={() => setEditingTaskId(task.id)}>
+                          Modify
+                        </button>
+                      </>
+                    )}
                     {task.done && (
                       <input
                         type="text"
