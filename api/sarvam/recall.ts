@@ -110,8 +110,8 @@ export async function POST(request: Request): Promise<Response> {
       const dnaHint =
         parsed?.dnaHint && (parsed.dnaHint.interest || parsed.dnaHint.barrier)
           ? {
-              interest: parsed.dnaHint.interest ? String(parsed.dnaHint.interest).trim().slice(0, 40) : undefined,
-              barrier: parsed.dnaHint.barrier ? String(parsed.dnaHint.barrier).trim().slice(0, 40) : undefined,
+              interest: parsed.dnaHint.interest ? String(parsed.dnaHint.interest).trim().slice(0, 60) : undefined,
+              barrier: parsed.dnaHint.barrier ? String(parsed.dnaHint.barrier).trim().slice(0, 80) : undefined,
             }
           : null;
 

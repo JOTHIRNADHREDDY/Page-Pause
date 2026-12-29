@@ -458,7 +458,7 @@ export function rankBooksForDNA(
   const avoidsTheory = /theor|dense|jargon|academic|textbook|heavy|dry|long|hard/.test(barrierText);
   const wantsBeginner = readerExp === "beginner" || /beginner|never finished|first book|simple|short|easy/.test(`${barrierText} ${dna?.preferredStyle ?? ""}`.toLowerCase());
 
-  const ACADEMIC_HEAVY_RE = /\b(handbook|textbook|symposium|proceedings|manual|encyclopedia|monograph|curriculum|young adult literature|educators|classroom|teaching|dissertation|workbook|study guide)\b/i;
+  const ACADEMIC_HEAVY_RE = /\b(handbook|textbook|symposium|proceedings|manual|encyclopedia|monograph|curriculum|young adult literature|educators|classroom|teaching|dissertation|workbook|study guide|companion to|dictionary|annotated guide|routledge)\b/i;
 
   return [...candidates]
     .map((book) => {
@@ -477,6 +477,8 @@ export function rankBooksForDNA(
       let difficulty = diffGap === 0 ? 1 : diffGap === 1 ? 0.72 : diffGap === 2 ? 0.45 : 0.25;
       if (isHeavyAcademic && (avoidsTheory || wantsBeginner)) {
         difficulty = Math.max(0.1, difficulty - 0.55);
+      } else if (isHeavyAcademic && readerExp !== "experienced") {
+        difficulty = Math.max(0.2, difficulty - 0.3);
       }
 
       const emotion = toneTokens.size ? overlapRatio(toneTokens, bookToneTokens) : 0.55;
@@ -493,6 +495,7 @@ export function rankBooksForDNA(
 
       let barrierPenalty = 0;
       if (isHeavyAcademic && (avoidsTheory || wantsBeginner)) barrierPenalty += 0.28;
+      else if (isHeavyAcademic && readerExp !== "experienced") barrierPenalty += 0.16;
       if (avoidsTheory && pages > 420) barrierPenalty += 0.14;
       if (wantsBeginner && pages > 360) barrierPenalty += 0.12;
       if (wantsBeginner && book.source === "curated") barrierPenalty -= 0.08; // gentle boost for verified approachable titles
